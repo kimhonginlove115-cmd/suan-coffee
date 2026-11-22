@@ -10,13 +10,13 @@ import {
   Clock,
   Download,
   Gift,
+  Loader2,
   Lock,
   MapPin,
   Minus,
   Plus,
   QrCode,
   RefreshCw,
-  ScanLine,
   Send,
   ShieldCheck,
   Sparkles,
@@ -236,6 +236,7 @@ export function CartModal({
   const [paymentRefInput, setPaymentRefInput] = useState(() => savedCheckout?.paymentRefInput || '');
   const [slipImgData, setSlipImgData] = useState('');
   const activeSessionKeyRef = useRef<string>(savedCheckout?.sessionKey || '');
+  const pendingAutoSlipRef = useRef<string>('');
 
   useEffect(() => {
     if (!verifyingSlip) {
@@ -733,8 +734,8 @@ export function CartModal({
         playPaymentVerifiedSound();
         onToast(
           isEn
-            ? `✅ Verified ${data.bankName ? `${data.bankName} ` : ''}receipt automatically!`
-            : `✅ បានស្កេនផ្ទៀងផ្ទាត់វិក្កយបត្រ${data.bankName ? ` (${data.bankName})` : ''} ស្វ័យប្រវត្តិជោគជ័យ!`
+            ? `✅ Payment receipt${data.bankName ? ` (${data.bankName})` : ''} verified!`
+            : `✅ បានផ្ទៀងផ្ទាត់វិក្កយបត្រ${data.bankName ? ` (${data.bankName})` : ''} ជោគជ័យ!`
         );
       } catch (err) {
         setNeedsOwnerFallback(true);
@@ -742,11 +743,11 @@ export function CartModal({
         setPayError(
           isAbort
             ? isEn
-              ? 'Receipt scan timed out. Please retry or send directly to Shop Telegram.'
-              : 'ការស្កេនវិក្កយបត្រចំណាយពេលយូរពេក! សូមចុចស្កេនម្តងទៀត ឬផ្ញើទៅ Telegram ហាង។'
+              ? 'Verification timed out. Please retry or send directly to Shop Telegram.'
+              : 'ការផ្ទៀងផ្ទាត់ចំណាយពេលយូរពេក! សូមសាកល្បងម្តងទៀត ឬផ្ញើទៅ Telegram ហាង។'
             : isEn
               ? 'Could not verify receipt right now'
-              : 'មានបញ្ហាស្កេនផ្ទៀងផ្ទាត់វិក្កយបត្រ'
+              : 'មានបញ្ហាផ្ទៀងផ្ទាត់វិក្កយបត្រ សូមសាកល្បងម្តងទៀត'
         );
       } finally {
         setVerifyingSlip(false);
@@ -754,6 +755,21 @@ export function CartModal({
     },
     [paySessionId, verifyingSlip, slipImgData, paymentRefInput, dynamicKhqr.amount, billMeta.billNumber, payMd5, onToast, isEn]
   );
+
+  useEffect(() => {
+    if (
+      pendingAutoSlipRef.current &&
+      paySessionId &&
+      payStatus !== 'expired' &&
+      payStatus !== 'verified' &&
+      !verifyingSlip &&
+      verifyCaps.slipAuto
+    ) {
+      const queued = pendingAutoSlipRef.current;
+      pendingAutoSlipRef.current = '';
+      void handleVerifySlipAuto(queued);
+    }
+  }, [paySessionId, payStatus, verifyingSlip, verifyCaps.slipAuto, handleVerifySlipAuto]);
 
   const handleApplyPromo = () => {
     const code = promoInput.trim().toUpperCase();
@@ -770,11 +786,11 @@ export function CartModal({
     }
   };
 
-  const isKhqrLocked = payment === 'KHQR / ABA' && !verifiedPayment;
+  const isKhqrLocked = payment === 'KHQR / ABA' && grandTotal > 0 && !verifiedPayment;
 
   const handleSubmit = async (sendTg: boolean) => {
     unlockAudio();
-    if (submitting) return;
+    if (submitting || verifyingSlip) return;
     if (!cart.length) {
       onToast(isEn ? 'Cart is empty!' : 'កន្ត្រកទំនិញទទេ!');
       return;
@@ -795,9 +811,18 @@ export function CartModal({
         onToast(isEn ? 'Please enter your name and phone number!' : 'សូមបំពេញឈ្មោះ និងលេខទូរស័ព្ទ!');
         return;
       }
+      const phoneDigits = custPhone.replace(/\D/g, '');
+      if (phoneDigits.length < 8 || phoneDigits.length > 13) {
+        onToast(
+          isEn
+            ? 'Please enter a valid phone number (e.g. 012 345 678).'
+            : 'សូមបញ្ចូលលេខទូរស័ព្ទឲ្យបានត្រឹមត្រូវ (ឧ. 012 345 678)!'
+        );
+        return;
+      }
     }
 
-    if (payment === 'KHQR / ABA' && !verifiedPayment) {
+    if (payment === 'KHQR / ABA' && grandTotal > 0 && !verifiedPayment) {
       onToast(
         isEn
           ? 'Please complete & verify KHQR payment amount before confirming order!'
@@ -866,7 +891,7 @@ export function CartModal({
           exit={{ opacity: 0 }}
           className="fixed inset-0 bg-slate-950/55 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
+            if (e.target === e.currentTarget && !verifyingSlip && !submitting) onClose();
           }}
         >
           <motion.div
@@ -1281,7 +1306,23 @@ export function CartModal({
             </div>
 
             <AnimatePresence>
-              {payment === 'KHQR / ABA' && (
+              {payment === 'KHQR / ABA' && grandTotal <= 0 && (
+                <motion.div
+                  key="cart-khqr-free"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  className="mt-3 bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-xs font-bold text-emerald-800 flex items-center gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    {isEn
+                      ? 'Your total is $0.00 after discount/points — tap Confirm Order below!'
+                      : 'ទឹកប្រាក់សរុប $0.00 បន្ទាប់ពីបញ្ចុះតម្លៃ/ប្តូរពិន្ទុ — អាចចុចបញ្ជាក់ការកម្ម៉ង់បានភ្លាម!'}
+                  </span>
+                </motion.div>
+              )}
+              {payment === 'KHQR / ABA' && grandTotal > 0 && (
                 <motion.div
                   key="cart-khqr-panel"
                   initial={{ opacity: 0, y: 10 }}
@@ -1426,8 +1467,8 @@ export function CartModal({
                           : '✓ ផ្ទៀងផ្ទាត់ស្វ័យប្រវត្តិតាម Bakong NBC API'
                         : verifiedPayment.verifiedBy === 'auto_slip_ocr'
                           ? isEn
-                            ? `✓ Auto Slip AI Verified${verifiedPayment.bankName ? ` · ${verifiedPayment.bankName}` : ''} (Anti-Fraud & Hash Guard)`
-                            : `✓ ស្កេនវិក្កយបត្រ Auto${verifiedPayment.bankName ? ` (${verifiedPayment.bankName})` : ''} · ការពារក្លែងបន្លំ 100%`
+                            ? `✓ Payment Receipt Verified${verifiedPayment.bankName ? ` · ${verifiedPayment.bankName}` : ''}`
+                            : `✓ បានផ្ទៀងផ្ទាត់វិក្កយបត្រវេរប្រាក់ត្រឹមត្រូវ${verifiedPayment.bankName ? ` (${verifiedPayment.bankName})` : ''}`
                           : verifiedPayment.verifiedBy === 'telegram_owner'
                             ? isEn
                               ? '✓ Confirmed by Shop Owner on Telegram'
@@ -1447,11 +1488,11 @@ export function CartModal({
                       <div className="bg-sky-50 border border-sky-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-[11px] font-bold text-sky-950 flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse shrink-0" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600 shrink-0" />
                             <span>
                               {isEn
-                                ? 'Auto-checking Bakong transfer...'
-                                : 'កំពុងផ្ទៀងផ្ទាត់លុយ Bakong ស្វ័យប្រវត្តិ...'}
+                                ? 'Waiting for Bakong transfer confirmation...'
+                                : 'កំពុងរង់ចាំការផ្ទៀងផ្ទាត់លុយ Bakong...'}
                             </span>
                           </p>
                           <p className="text-[10px] text-sky-800 mt-0.5">
@@ -1464,9 +1505,10 @@ export function CartModal({
                           type="button"
                           onClick={() => checkPaymentStatus(true)}
                           disabled={checkingNow}
-                          className="bg-white border border-sky-300 text-sky-800 px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0"
+                          className="bg-white border border-sky-300 text-sky-800 px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 inline-flex items-center gap-1"
                         >
-                          {checkingNow ? '...' : isEn ? 'Check Now' : 'ពិនិត្យឥឡូវ'}
+                          {checkingNow && <Loader2 className="w-3 h-3 animate-spin" />}
+                          <span>{checkingNow ? (isEn ? 'Checking' : 'កំពុងពិនិត្យ') : isEn ? 'Check Now' : 'ពិនិត្យឥឡូវ'}</span>
                         </button>
                       </div>
                     )}
@@ -1475,7 +1517,7 @@ export function CartModal({
                       <div className="bg-sky-50 border border-sky-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <p className="text-[11px] font-bold text-sky-900 flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-sky-500 animate-pulse shrink-0" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-600 shrink-0" />
                             <span>
                               {isEn
                                 ? 'Waiting for Shop Telegram confirmation...'
@@ -1492,9 +1534,10 @@ export function CartModal({
                           type="button"
                           onClick={() => checkPaymentStatus(true)}
                           disabled={checkingNow}
-                          className="bg-white border border-sky-300 text-sky-800 px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0"
+                          className="bg-white border border-sky-300 text-sky-800 px-2.5 py-1.5 rounded-lg text-[11px] font-bold shrink-0 inline-flex items-center gap-1"
                         >
-                          {checkingNow ? '...' : isEn ? 'Refresh' : 'ពិនិត្យ'}
+                          {checkingNow && <Loader2 className="w-3 h-3 animate-spin" />}
+                          <span>{checkingNow ? '...' : isEn ? 'Refresh' : 'ពិនិត្យ'}</span>
                         </button>
                       </div>
                     )}
@@ -1521,119 +1564,123 @@ export function CartModal({
                       </div>
                     )}
 
-                    {/* Smart Auto Bank Slip Scanner + Telegram Owner Fallback */}
+                    {/* Bank Transfer Receipt Verification + Telegram Owner Fallback */}
                     <div className="bg-white border border-slate-200 rounded-2xl p-3 space-y-2.5 text-left shadow-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="w-6 h-6 rounded-lg bg-[#E8F2EF] text-[#0D4A3E] flex items-center justify-center shrink-0">
-                            <Sparkles className="w-3.5 h-3.5" />
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-7 h-7 rounded-lg bg-[#E8F2EF] text-[#0D4A3E] flex items-center justify-center shrink-0">
+                            <ShieldCheck className="w-4 h-4" />
                           </span>
                           <div className="min-w-0">
                             <p className="text-[11px] font-bold text-slate-900 truncate">
                               {isEn
-                                ? 'Auto Bank Slip Verification (Anti-Fraud)'
-                                : 'ស្កេនផ្ទៀងផ្ទាត់វិក្កយបត្រ Auto (សុវត្ថិភាពខ្ពស់)'}
+                                ? 'Payment Receipt Verification'
+                                : 'ផ្ទៀងផ្ទាត់វិក្កយបត្រវេរប្រាក់'}
                             </p>
                             <p className="text-[10px] text-slate-500">
                               {isEn
-                                ? 'Upload ABA / ACLEDA / Bakong receipt to verify automatically'
-                                : 'Upload រូបវិក្កយបត្រ ABA / ACLEDA / Bakong — អាន & ផ្ទៀងផ្ទាត់ភ្លាមៗ'}
+                                ? 'Upload ABA / ACLEDA / Bakong receipt to confirm payment'
+                                : 'ភ្ជាប់រូបវិក្កយបត្រ ABA / ACLEDA / Bakong ដើម្បីបញ្ជាក់ការបង់ប្រាក់'}
                             </p>
                           </div>
                         </div>
-                        {verifyCaps.slipAuto && (
-                          <span className="text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded-md shrink-0">
-                            AUTO AI
-                          </span>
-                        )}
                       </div>
 
-                      {/* Upload Dropzone */}
-                      <label
-                        className={`relative flex items-center justify-between gap-3 rounded-xl border-2 border-dashed p-2.5 cursor-pointer transition-all ${
-                          verifyingSlip
-                            ? 'border-emerald-500 bg-emerald-50/70'
-                            : slipImgData
+                      {verifyingSlip ? (
+                        <div className="rounded-xl border border-emerald-200 bg-gradient-to-b from-emerald-50/90 to-white p-4 text-center space-y-2.5">
+                          <div className="relative w-14 h-14 mx-auto flex items-center justify-center">
+                            <div className="absolute inset-0 rounded-full border-4 border-emerald-100" />
+                            <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[#0D4A3E] border-r-amber-400 animate-spin" />
+                            <span className="text-[11px] font-bold font-mono-num text-[#0D4A3E]">
+                              {scanElapsedSec > 0 ? `${scanElapsedSec}s` : '...'}
+                            </span>
+                          </div>
+                          <div className="space-y-0.5">
+                            <p className="text-xs font-bold text-[#0D4A3E]">
+                              {isEn
+                                ? 'Verifying your payment receipt...'
+                                : 'កំពុងផ្ទៀងផ្ទាត់ការទូទាត់...'}
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              {isEn
+                                ? 'Please wait a moment, checking transfer details'
+                                : 'សូមរង់ចាំបន្តិច កុំទាន់បិទទំព័រនេះ'}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <label
+                          className={`relative flex items-center justify-between gap-3 rounded-xl border-2 border-dashed p-2.5 cursor-pointer transition-all ${
+                            slipImgData
                               ? 'border-[#0D4A3E]/40 bg-[#E8F2EF]/40 hover:bg-[#E8F2EF]/60'
                               : 'border-slate-300 bg-slate-50 hover:border-[#0D4A3E] hover:bg-[#E8F2EF]/30'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {slipImgData ? (
-                            <img
-                              src={slipImgData}
-                              alt="Payment Slip"
-                              className="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0 shadow-xs"
-                            />
-                          ) : (
-                            <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 text-[#0D4A3E]">
-                              <Upload className="w-4 h-4" />
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-bold text-slate-800 truncate">
-                              {verifyingSlip
-                                ? isEn
-                                  ? `Scanning receipt... ${scanElapsedSec > 0 ? `(${scanElapsedSec}s)` : ''}`
-                                  : `កំពុងស្កេនអានវិក្កយបត្រ... ${scanElapsedSec > 0 ? `(${scanElapsedSec}s)` : ''}`
-                                : slipImgData
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {slipImgData ? (
+                              <img
+                                src={slipImgData}
+                                alt="Payment Slip"
+                                className="w-11 h-11 rounded-lg object-cover border border-slate-200 shrink-0 shadow-xs"
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0 text-[#0D4A3E]">
+                                <Upload className="w-4 h-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-bold text-slate-800 truncate">
+                                {slipImgData
                                   ? isEn
                                     ? '✓ Slip Ready — Tap to replace image'
                                     : '✓ បានភ្ជាប់រូបវិក្កយបត្រ — ចុចប្តូររូបថ្មី'
                                   : isEn
                                     ? 'Tap to Upload Payment Slip Screenshot'
-                                    : 'ចុច Upload រូបវិក្កយបត្រវេរលុយ (Auto Scan)'}
-                            </p>
-                            <p className="text-[10px] text-slate-500 truncate">
-                              {isEn
-                                ? 'Checks exact amount, recipient, date/time & duplicate hash'
-                                : 'ផ្ទៀងផ្ទាត់៖ ទឹកប្រាក់ · ឈ្មោះគណនី · កាលបរិច្ឆេទ · កូដស្ទួន SHA-256'}
-                            </p>
+                                    : 'ចុចភ្ជាប់រូបវិក្កយបត្រវេរលុយ'}
+                              </p>
+                              <p className="text-[10px] text-slate-500 truncate">
+                                {isEn
+                                  ? 'Checks payment amount, recipient & validity'
+                                  : 'ពិនិត្យចំនួនទឹកប្រាក់ និងព័ត៌មានវេរប្រាក់ដោយសុវត្ថិភាព'}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                        {verifyingSlip && (
-                          <ScanLine className="w-5 h-5 text-emerald-600 animate-pulse shrink-0" />
-                        )}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          disabled={verifyingSlip || payStatus === 'expired'}
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.currentTarget.value = '';
-                            if (f) {
-                              compressImageFile(
-                                f,
-                                840,
-                                (compressedDataUri) => {
-                                  setSlipImgData(compressedDataUri);
-                                  setPayError('');
-                                  if (verifyCaps.slipAuto && paySessionId && payStatus !== 'expired') {
-                                    void handleVerifySlipAuto(compressedDataUri);
-                                  } else if (!verifyCaps.slipAuto && verifyCaps.telegram) {
-                                    onToast(
-                                      isEn
-                                        ? 'Slip attached! Tap "Send to Shop Telegram" below to confirm.'
-                                        : 'បានភ្ជាប់រូបវិក្កយបត្រ! ចុច «ផ្ញើទៅ Telegram ម្ចាស់ហាង» ខាងក្រោមដើម្បីបញ្ជាក់។'
-                                    );
-                                  }
-                                },
-                                onToast,
-                                0.74
-                              );
-                            }
-                          }}
-                        />
-                      </label>
-                      {verifyingSlip && (
-                        <div className="h-1.5 w-full rounded-full bg-emerald-100 overflow-hidden">
-                          <motion.div
-                            className="h-full w-1/2 rounded-full bg-gradient-to-r from-[#0D4A3E] via-emerald-500 to-amber-400"
-                            animate={{ x: ['-100%', '200%'] }}
-                            transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            disabled={verifyingSlip || payStatus === 'expired'}
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.currentTarget.value = '';
+                              if (f) {
+                                compressImageFile(
+                                  f,
+                                  840,
+                                  (compressedDataUri) => {
+                                    setSlipImgData(compressedDataUri);
+                                    setPayError('');
+                                    if (verifyCaps.slipAuto && payStatus !== 'expired') {
+                                      if (paySessionId) {
+                                        void handleVerifySlipAuto(compressedDataUri);
+                                      } else {
+                                        pendingAutoSlipRef.current = compressedDataUri;
+                                      }
+                                    } else if (!verifyCaps.slipAuto && verifyCaps.telegram) {
+                                      onToast(
+                                        isEn
+                                          ? 'Slip attached! Tap "Send to Shop Telegram" below to confirm.'
+                                          : 'បានភ្ជាប់រូបវិក្កយបត្រ! ចុច «ផ្ញើទៅ Telegram ម្ចាស់ហាង» ខាងក្រោមដើម្បីបញ្ជាក់។'
+                                      );
+                                    }
+                                  },
+                                  onToast,
+                                  0.74
+                                );
+                              }
+                            }}
                           />
-                        </div>
+                        </label>
                       )}
 
                       {/* Optional Manual Ref for extra trace */}
@@ -1644,8 +1691,8 @@ export function CartModal({
                           onChange={(e) => setPaymentRefInput(e.target.value)}
                           placeholder={
                             isEn
-                              ? 'Optional TX ID / Ref (auto-read from slip)'
-                              : 'លេខប្រតិបត្តិការណ៍បន្ថែម (ស្រេចចិត្ត — ប្រព័ន្ធអានពី Slip Auto)'
+                              ? 'Optional TX ID / Ref'
+                              : 'លេខប្រតិបត្តិការណ៍បន្ថែម (ស្រេចចិត្ត)'
                           }
                           className="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-base sm:text-[11px] font-mono-num"
                         />
@@ -1661,11 +1708,11 @@ export function CartModal({
                           >
                             {verifyingSlip ? (
                               <>
-                                <ScanLine className="w-4 h-4 animate-pulse" />
+                                <Loader2 className="w-4 h-4 animate-spin" />
                                 <span>
                                   {isEn
-                                    ? `Auto-Verifying Receipt... ${scanElapsedSec > 0 ? `(${scanElapsedSec}s)` : ''}`
-                                    : `កំពុងស្កេន & ផ្ទៀងផ្ទាត់វិក្កយបត្រ... ${scanElapsedSec > 0 ? `(${scanElapsedSec}s)` : ''}`}
+                                    ? `Verifying Payment... ${scanElapsedSec > 0 ? `(${scanElapsedSec}s)` : ''}`
+                                    : `កំពុងផ្ទៀងផ្ទាត់ការទូទាត់... ${scanElapsedSec > 0 ? `(${scanElapsedSec}s)` : ''}`}
                                 </span>
                               </>
                             ) : (
@@ -1673,8 +1720,8 @@ export function CartModal({
                                 <ShieldCheck className="w-4 h-4" />
                                 <span>
                                   {isEn
-                                    ? 'Scan & Verify Slip Automatically'
-                                    : 'ស្កេន & ផ្ទៀងផ្ទាត់វិក្កយបត្រ Auto'}
+                                    ? 'Verify Payment Receipt'
+                                    : 'ផ្ទៀងផ្ទាត់វិក្កយបត្រ'}
                                 </span>
                               </>
                             )}
@@ -1685,11 +1732,11 @@ export function CartModal({
                           <p className="text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-2.5 py-2 leading-relaxed">
                             {verifyCaps.telegram
                               ? isEn
-                                ? 'Upload your bank slip & tap below to send directly to Shop Telegram Bot for instant approval (or ask owner to add Bakong Token / GEMINI_API_KEY for 100% hands-free verification).'
-                                : 'Upload រូបវិក្កយបត្រ រួចចុចប៊ូតុងខាងក្រោមដើម្បីផ្ញើទៅ Telegram Bot ហាងចុចបញ្ជាក់ភ្លាមៗ (ម្ចាស់ហាងក៏អាចដាក់ Bakong Token ឬ GEMINI_API_KEY ដើម្បីផ្ទៀងផ្ទាត់ Auto 100%)។'
+                                ? 'Upload your bank slip & tap below to send directly to Shop Telegram for quick confirmation.'
+                                : 'ភ្ជាប់រូបវិក្កយបត្រ រួចចុចប៊ូតុងខាងក្រោមដើម្បីផ្ញើជូនហាងពិនិត្យ និងបញ្ជាក់ភ្លាមៗ។'
                               : isEn
-                                ? 'Upload your bank slip or tap Check Now after shop approves in Owner Dashboard.'
-                                : 'Upload រូបវិក្កយបត្រ រួចរង់ចាំម្ចាស់ហាងចុចបញ្ជាក់ ឬកំណត់ Telegram Bot / Bakong Token ក្នុងផ្ទាំងគ្រប់គ្រងហាង។'}
+                                ? 'Upload your bank slip or tap Check Now after shop approves your payment.'
+                                : 'ភ្ជាប់រូបវិក្កយបត្រ រួចរង់ចាំហាងបញ្ជាក់ការទទួលប្រាក់។'}
                           </p>
                         )}
 
@@ -1704,15 +1751,19 @@ export function CartModal({
                                 : 'bg-sky-600 hover:bg-sky-700'
                             } disabled:opacity-60 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 transition-colors`}
                           >
-                            <Send className="w-3.5 h-3.5" />
+                            {sendingTgVerify ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5" />
+                            )}
                             <span>
                               {sendingTgVerify
                                 ? isEn
                                   ? 'Sending to Shop Telegram...'
-                                  : 'កំពុងផ្ញើទៅ Telegram Bot ហាង...'
+                                  : 'កំពុងផ្ញើទៅ Telegram ហាង...'
                                 : payStatus === 'awaiting_owner'
                                   ? isEn
-                                    ? 'Resend Receipt to Shop Telegram Bot'
+                                    ? 'Resend Receipt to Shop Telegram'
                                     : 'ផ្ញើសំណើម្តងទៀតទៅ Telegram ហាង'
                                   : isEn
                                     ? verifyCaps.slipAuto
@@ -1720,7 +1771,7 @@ export function CartModal({
                                       : 'Send Receipt to Shop Telegram (Instant Approve)'
                                     : verifyCaps.slipAuto
                                       ? 'ឬ ផ្ញើទៅ Telegram ម្ចាស់ហាងចុចបញ្ជាក់'
-                                      : 'ផ្ញើវិក្កយបត្រទៅ Telegram Bot ហាងចុចបញ្ជាក់'}
+                                      : 'ផ្ញើវិក្កយបត្រទៅ Telegram ហាងចុចបញ្ជាក់'}
                             </span>
                           </button>
                         )}
@@ -1799,11 +1850,15 @@ export function CartModal({
             <div className="mt-3 space-y-2">
               <button
                 type="button"
-                disabled={submitting || isKhqrLocked || !effectiveShopOpen}
+                disabled={submitting || verifyingSlip || isKhqrLocked || !effectiveShopOpen}
                 onClick={() => handleSubmit(false)}
                 className="w-full bg-[#0D4A3E] hover:bg-[#09352C] disabled:bg-slate-300 disabled:text-slate-600 disabled:cursor-not-allowed text-white font-bold py-3 rounded-2xl text-sm transition-colors active:scale-[0.98] flex items-center justify-center gap-1.5"
               >
-                {isKhqrLocked && <Lock className="w-3.5 h-3.5" />}
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : isKhqrLocked ? (
+                  <Lock className="w-3.5 h-3.5" />
+                ) : null}
                 <span>
                   {!effectiveShopOpen
                     ? isEn
@@ -1820,11 +1875,11 @@ export function CartModal({
               </button>
               <button
                 type="button"
-                disabled={submitting || isKhqrLocked || !effectiveShopOpen}
+                disabled={submitting || verifyingSlip || isKhqrLocked || !effectiveShopOpen}
                 onClick={() => handleSubmit(true)}
                 className="w-full bg-sky-600 hover:bg-sky-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-white font-bold py-2.5 rounded-2xl text-xs flex items-center justify-center gap-1.5 transition-colors active:scale-[0.98]"
               >
-                <Send className="w-3.5 h-3.5" />
+                {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                 <span>{isEn ? 'Order & Send to Shop Telegram' : 'កម្ម៉ង់ & ផ្ញើចូល Telegram ហាង'}</span>
               </button>
             </div>

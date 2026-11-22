@@ -682,36 +682,24 @@ function sanitizeGeminiDiagnostic(raw: string): string {
 function formatGeminiSlipErrorMessage(err: unknown): { httpStatus: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err || '');
   const upper = raw.toUpperCase();
-  if (upper.includes('API_KEY_INVALID') || upper.includes('API KEY NOT VALID')) {
-    return {
-      httpStatus: 400,
-      message: 'កូដ GEMINI_API_KEY មិនត្រឹមត្រូវទេ! សូមពិនិត្យ Secret GEMINI_API_KEY ក្នុង Settings ម្តងទៀត (HTTP 400)។',
-    };
-  }
-  if (upper.includes('PERMISSION_DENIED') || upper.includes('403')) {
-    return {
-      httpStatus: 403,
-      message: 'GEMINI_API_KEY មិនមានសិទ្ធិប្រើ Gemini API ទេ (HTTP 403)! សូមបង្កើត Key ថ្មីលើ Default Gemini Project ឬផ្ញើទៅ Telegram ហាង។',
-    };
+  if (raw) {
+    console.error('Receipt verification technical error:', sanitizeGeminiDiagnostic(raw));
   }
   if (upper.includes('RESOURCE_EXHAUSTED') || upper.includes('429')) {
     return {
       httpStatus: 429,
-      message: 'ប្រព័ន្ធស្កេន AI លើសកម្រិតប្រើប្រាស់បណ្តោះអាសន្ន (HTTP 429)! សូមរង់ចាំបន្តិច ឬផ្ញើទៅ Telegram ហាង។',
+      message: 'មានសំណើផ្ទៀងផ្ទាត់ច្រើនក្នុងពេលតែមួយ! សូមរង់ចាំបន្តិច រួចសាកល្បងម្តងទៀត ឬផ្ញើទៅ Telegram ហាង។',
     };
   }
   if (upper.includes('ABORT') || upper.includes('TIMEOUT')) {
     return {
       httpStatus: 504,
-      message: 'ការស្កេនវិក្កយបត្រចំណាយពេលយូរពេក (Timeout)! សូមសាកល្បងម្តងទៀត ឬផ្ញើទៅ Telegram ហាង។',
+      message: 'ការផ្ទៀងផ្ទាត់វិក្កយបត្រចំណាយពេលយូរពេក! សូមសាកល្បងម្តងទៀត ឬផ្ញើទៅ Telegram ហាង។',
     };
   }
-  const codeMatch = raw.match(/HTTP\s*(\d{3})/i);
-  const codeTag = codeMatch ? ` (HTTP ${codeMatch[1]})` : '';
-  const detail = sanitizeGeminiDiagnostic(raw.replace(/^Gemini API HTTP \d{3}:\s*/i, ''));
   return {
     httpStatus: 502,
-    message: `ប្រព័ន្ធស្កេនវិក្កយបត្រមានភាពរអាក់រអួលបណ្តោះអាសន្ន${codeTag}${detail ? ` · ${detail}` : ''}! សូមសាកល្បងម្តងទៀត ឬផ្ញើទៅ Telegram ហាង។`,
+    message: 'ប្រព័ន្ធផ្ទៀងផ្ទាត់ស្វ័យប្រវត្តិមានភាពរអាក់រអួលបណ្តោះអាសន្ន! សូមសាកល្បងម្តងទៀត ឬចុច «ផ្ញើទៅ Telegram ហាង» ដើម្បីឱ្យម្ចាស់ហាងចុចបញ្ជាក់ជូនភ្លាមៗ។',
   };
 }
 
@@ -1766,7 +1754,7 @@ function buildOrderTelegramMessageText(order: Record<string, unknown>, statusFoo
               : order.paymentVerifiedBy === 'web_admin'
                 ? 'Website Approved'
                 : order.paymentVerifiedBy === 'auto_slip_ocr'
-                  ? `Auto Slip Verified${order.paymentBankName ? ` · ${escapeTgHtml(order.paymentBankName)}` : ''}`
+                  ? `Receipt Verified${order.paymentBankName ? ` · ${escapeTgHtml(order.paymentBankName)}` : ''}`
                   : 'Slip Verified'
         })${order.paymentRef ? ` · Ref: <code>${escapeTgHtml(order.paymentRef)}</code>` : ''}`
       : `✅ <b>ទូទាត់ប្រាក់រួច (${payMethodLabel})</b>${
@@ -3199,7 +3187,7 @@ app.post('/api/payments/khqr/verify-slip', async (req, res) => {
   if (!rl.allowed) {
     return res
       .status(429)
-      .json({ ok: false, error: `សូមរង់ចាំ ${rl.retryAfterSec} វិនាទី មុននឹងស្កេនវិក្កយបត្រម្តងទៀត` });
+      .json({ ok: false, error: `សូមរង់ចាំ ${rl.retryAfterSec} វិនាទី មុននឹងផ្ទៀងផ្ទាត់វិក្កយបត្រម្តងទៀត` });
   }
 
   const sessionId = String(req.body?.sessionId || '').trim();
@@ -3253,7 +3241,7 @@ app.post('/api/payments/khqr/verify-slip', async (req, res) => {
       ok: false,
       needsOwnerReview: true,
       error:
-        'មិនទាន់បានកំណត់សេវាស្កេនវិក្កយបត្រ Auto (GEMINI_API_KEY) លើ Server ទេ! សូមចុច «ផ្ញើទៅ Telegram Bot ហាង» ដើម្បីឱ្យម្ចាស់ហាងចុចបញ្ជាក់ដោយសុវត្ថិភាព។',
+        'ប្រព័ន្ធផ្ទៀងផ្ទាត់ស្វ័យប្រវត្តិមិនទាន់បើកដំណើរការទេ! សូមចុច «ផ្ញើទៅ Telegram ហាង» ដើម្បីឱ្យម្ចាស់ហាងចុចបញ្ជាក់ជូនភ្លាមៗ។',
     });
   }
 
@@ -4155,7 +4143,7 @@ app.post('/api/orders', async (req, res) => {
       : undefined;
   }
 
-  if (isNew && order.payment === 'KHQR / ABA') {
+  if (isNew && order.payment === 'KHQR / ABA' && Number(order.grandTotal || 0) > 0) {
     const proof = verifyPaymentProofToken(order.paymentProofToken);
     const expectedGrandTotal = Number(order.grandTotal || 0);
     if (!proof || proof.amtUsd + 0.02 < expectedGrandTotal) {
@@ -4230,8 +4218,9 @@ app.post('/api/orders', async (req, res) => {
       }
       for (const m of db.menuItems as Array<Record<string, unknown>>) {
         if (typeof m.stockQty === 'number' && Number.isFinite(m.stockQty)) {
-          const key = String(m.name || '').trim().toLowerCase();
-          const orderedQty = qtyByName.get(key);
+          const keyKm = String(m.name || '').trim().toLowerCase();
+          const keyEn = String(m.nameEn || '').trim().toLowerCase();
+          const orderedQty = (keyKm ? qtyByName.get(keyKm) || 0 : 0) + (keyEn && keyEn !== keyKm ? qtyByName.get(keyEn) || 0 : 0);
           if (orderedQty) {
             m.stockQty = Math.max(0, Math.round(m.stockQty) - orderedQty);
           }

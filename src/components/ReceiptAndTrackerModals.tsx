@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import QRCode from 'qrcode';
-import { Check, Download, MapPin, Phone, QrCode, ReceiptText, Search, ShieldCheck, Star, Volume2, X } from 'lucide-react';
+import { Check, Download, Loader2, MapPin, Phone, QrCode, ReceiptText, Search, ShieldCheck, Star, Volume2, X } from 'lucide-react';
 import type { AppLang, Order, ShopSettings } from '../types';
 import { buildDynamicKhqr, downloadBrandedKhqrPng } from '../utils/khqr';
 import { getOrderStatusText } from '../utils/i18n';
@@ -135,12 +135,12 @@ export function ReceiptModal({
                       : 'bg-[#E8F2EF] text-[#0D4A3E] border-[#0D4A3E]/25'
                 }`}
               >
-                {order.status === 'Pending' && <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />}
+                {order.status === 'Pending' && <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-600 shrink-0" />}
                 <span>
                   {order.status === 'Pending'
                     ? isEn
-                      ? '⏳ Waiting for shop confirmation...'
-                      : '⏳ កំពុងរង់ចាំហាងចុចបញ្ជាក់...'
+                      ? 'Waiting for shop confirmation...'
+                      : 'កំពុងរង់ចាំហាងចុចបញ្ជាក់...'
                     : order.status === 'Brewing'
                       ? isEn
                         ? `✅ Confirmed (${order.confirmedBy === 'telegram' ? 'Telegram' : 'Shop'})`
@@ -199,8 +199,8 @@ export function ReceiptModal({
                     <span>
                       {order.paymentVerifiedBy === 'auto_slip_ocr'
                         ? isEn
-                          ? `Auto Slip Verified${order.paymentBankName ? ` (${order.paymentBankName})` : ''}`
-                          : `ផ្ទៀងផ្ទាត់វិក្កយបត្រ Auto${order.paymentBankName ? ` (${order.paymentBankName})` : ''}`
+                          ? `Payment Receipt Verified${order.paymentBankName ? ` (${order.paymentBankName})` : ''}`
+                          : `បានផ្ទៀងផ្ទាត់វិក្កយបត្រ${order.paymentBankName ? ` (${order.paymentBankName})` : ''}`
                         : isEn
                           ? 'Payment Verified'
                           : 'បានផ្ទៀងផ្ទាត់ប្រាក់រួចរាល់'}

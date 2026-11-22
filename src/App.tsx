@@ -1268,7 +1268,7 @@ export default function App() {
     }
 
     const pv = payload.paymentVerification;
-    if (payload.payment === 'KHQR / ABA' && !pv?.proofToken) {
+    if (payload.payment === 'KHQR / ABA' && payload.grandTotal > 0 && !pv?.proofToken) {
       showToast(
         isEn
           ? 'Please verify KHQR payment amount before placing order!'
