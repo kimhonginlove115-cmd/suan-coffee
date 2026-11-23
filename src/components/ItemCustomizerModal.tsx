@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Minus, Plus, X } from 'lucide-react';
+import { Flame, Minus, Plus, Snowflake, X } from 'lucide-react';
 import type { AppLang, MenuItem, Topping } from '../types';
 import { CAFE_ASSETS, getDiscountedPrice, handleImgFallback, resolveAssetUrl } from '../utils/cafeUtils';
 import { getMenuDesc, getMenuName, getToppingName } from '../utils/i18n';
@@ -138,10 +138,10 @@ export function ItemCustomizerModal({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 30, opacity: 0 }}
             transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 overflow-y-auto shadow-2xl"
+            className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl"
             style={{ maxHeight: '88vh' }}
           >
-            <div className="flex justify-between items-start gap-3 mb-4">
+            <div className="p-4 sm:p-5 pb-3 border-b border-slate-100 flex justify-between items-start gap-3 shrink-0">
               <div className="flex gap-3 items-center min-w-0">
                 <img
                   src={resolveAssetUrl(item.img, CAFE_ASSETS.icedLatte)}
@@ -169,27 +169,35 @@ export function ItemCustomizerModal({
               </button>
             </div>
 
+            <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 space-y-3">
             {isDrink ? (
-              <div className="space-y-3 border-t border-slate-100 pt-3.5">
+              <div className="space-y-3">
                 <div className="grid grid-cols-2 gap-2 text-xs font-bold">
                   {(['iced', 'hot'] as const).map((t) => (
                     <button
                       key={t}
                       type="button"
                       onClick={() => setTemp(t)}
-                      className={`border rounded-xl py-2.5 px-3 transition-colors ${
+                      className={`border rounded-xl py-2.5 px-3 transition-colors flex items-center justify-center gap-1.5 ${
                         temp === t
                           ? 'bg-[#0D4A3E] text-white border-[#0D4A3E]'
                           : 'border-slate-200 text-slate-700 hover:border-slate-300'
                       }`}
                     >
-                      {t === 'iced'
-                        ? isEn
-                          ? '🧊 Iced'
-                          : '🧊 ត្រជាក់ (Iced)'
-                        : isEn
-                          ? '☕ Hot'
-                          : '☕ ក្តៅ (Hot)'}
+                      {t === 'iced' ? (
+                        <Snowflake className="w-3.5 h-3.5" />
+                      ) : (
+                        <Flame className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {t === 'iced'
+                          ? isEn
+                            ? 'Iced'
+                            : 'ត្រជាក់ (Iced)'
+                          : isEn
+                            ? 'Hot'
+                            : 'ក្តៅ (Hot)'}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -330,10 +338,11 @@ export function ItemCustomizerModal({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder={isEn ? 'Special instructions...' : 'ចំណាំបន្ថែម...'}
-              className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-xs mt-3.5 focus:outline-none focus:border-[#0D4A3E]"
+              className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-base sm:text-xs focus:outline-none focus:border-[#0D4A3E]"
             />
+            </div>
 
-            <div className="mt-4 flex items-center gap-3">
+            <div className="p-4 sm:px-5 border-t border-slate-100 bg-white shrink-0 flex items-center gap-3">
               <div className="flex items-center border border-slate-200 rounded-xl">
                 <button
                   type="button"

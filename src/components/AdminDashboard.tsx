@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import QRCode from 'qrcode';
 import {
   AlertCircle,
+  Banknote,
   BarChart3,
   BellRing,
   Check,
@@ -17,6 +18,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileSpreadsheet,
   Gift,
   Globe,
   Image as ImageIcon,
@@ -47,8 +49,10 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wallet,
   X,
 } from 'lucide-react';
+import { AdminFinanceTab } from './AdminFinanceTab';
 import type {
   AdminSecretsConfig,
   AppLang,
@@ -98,6 +102,7 @@ import {
   stopUnpaidVoiceAlert,
   unlockAudio,
 } from '../utils/sound';
+import { exportSalesWorkbookXlsx } from '../utils/excelExport';
 
 interface PendingKhqrSession {
   id: string;
@@ -272,7 +277,7 @@ interface AdminDashboardProps {
   onToast: (msg: string) => void;
 }
 
-type AdminTab = 'orders' | 'feedback' | 'menu' | 'qr' | 'members' | 'settings';
+type AdminTab = 'orders' | 'finance' | 'feedback' | 'menu' | 'qr' | 'members' | 'settings';
 
 const EMPTY_SECRETS: AdminSecretsConfig = {
   adminPin: '1234',
@@ -1938,15 +1943,15 @@ export function AdminDashboard({
               <button
                 type="button"
                 onClick={() => onUpdateShopSettings({ ...shopSettings, isOpen: shopSettings.isOpen === false })}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold shrink-0 flex items-center gap-1.5 ${
-                  sched.isOpen ? 'bg-emerald-600 text-white' : 'bg-red-600 text-white'
+                className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-[11px] sm:text-xs font-bold shrink-0 flex items-center gap-1.5 transition-colors ${
+                  sched.isOpen ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : 'bg-red-600 hover:bg-red-700 text-white'
                 }`}
               >
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    sched.isOpen ? 'bg-emerald-200 animate-pulse' : 'bg-red-200'
-                  }`}
-                />
+                {sched.isOpen ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-100 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5 text-red-100 shrink-0" />
+                )}
                 <span>
                   {sched.isOpen
                     ? sched.autoActive
@@ -2091,8 +2096,13 @@ export function AdminDashboard({
                     : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
                 }`}
               >
-                <span className="truncate">
-                  {chk.ok ? '✅' : '⚠️'} {chk.label}
+                <span className="truncate inline-flex items-center gap-1.5">
+                  {chk.ok ? (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  )}
+                  <span className="truncate">{chk.label}</span>
                 </span>
                 {!chk.ok && (
                   <span className="font-bold underline shrink-0">
@@ -2117,7 +2127,7 @@ export function AdminDashboard({
             <p className="text-[11px] sm:text-xs text-slate-500 truncate">
               {isEn ? `Today (${todayOrders.length})` : `ថ្ងៃនេះ (${todayOrders.length} កម្ម៉ង់)`}
             </p>
-            <p className="text-base sm:text-xl font-bold font-mono-num text-[#0D4A3E] mt-0.5 truncate">
+            <p className="text-base sm:text-xl font-bold font-mono-num tabular-nums text-[#0D4A3E] mt-0.5 truncate">
               ${todayRevenue.toFixed(2)}
             </p>
           </div>
@@ -2135,7 +2145,7 @@ export function AdminDashboard({
             <p className="text-[11px] sm:text-xs text-slate-500 truncate">
               {isEn ? `All Sales (${orders.length})` : `សរុប (${orders.length} កម្ម៉ង់)`}
             </p>
-            <p className="text-base sm:text-xl font-bold font-mono-num text-slate-900 mt-0.5 truncate">
+            <p className="text-base sm:text-xl font-bold font-mono-num tabular-nums text-slate-900 mt-0.5 truncate">
               ${totalRevenue.toFixed(2)}
             </p>
           </div>
@@ -2163,7 +2173,7 @@ export function AdminDashboard({
               {isEn ? `Unpaid (${unpaidOrdersCount})` : `មិនទាន់គិតលុយ (${unpaidOrdersCount})`}
             </p>
             <p
-              className={`text-base sm:text-xl font-bold font-mono-num mt-0.5 truncate ${
+              className={`text-base sm:text-xl font-bold font-mono-num tabular-nums mt-0.5 truncate ${
                 unpaidOrdersCount > 0 ? 'text-red-600' : 'text-slate-900'
               }`}
             >
@@ -2184,8 +2194,9 @@ export function AdminDashboard({
             <p className="text-[11px] sm:text-xs text-slate-500 truncate">
               {isEn ? `Members (${displayedMembers.length})` : `សមាជិក (${displayedMembers.length})`}
             </p>
-            <p className="text-xs sm:text-sm font-bold font-mono-num text-slate-900 mt-1 truncate">
-              💵 ${cashRevenue.toFixed(0)} · QR ${khqrRevenue.toFixed(0)}
+            <p className="text-xs sm:text-sm font-bold font-mono-num tabular-nums text-slate-900 mt-1 truncate flex items-center gap-1">
+              <Banknote className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span>${cashRevenue.toFixed(0)} · QR ${khqrRevenue.toFixed(0)}</span>
             </p>
           </div>
           <div className="hidden sm:flex w-10 h-10 rounded-xl bg-sky-50 text-sky-600 items-center justify-center shrink-0">
@@ -2202,6 +2213,11 @@ export function AdminDashboard({
               'orders',
               `${isEn ? 'Orders' : 'ការកម្ម៉ង់'}${pendingCount > 0 ? ` (${pendingCount})` : ''}`,
               <ClipboardList key="i-o" className="w-3.5 h-3.5" />,
+            ],
+            [
+              'finance',
+              isEn ? 'Income & Expense' : 'ចំណូល & ចំណាយ',
+              <Wallet key="i-fin" className="w-3.5 h-3.5" />,
             ],
             [
               'feedback',
@@ -2662,11 +2678,41 @@ export function AdminDashboard({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => handleExportOrdersCsv(reportOrders)}
+                      onClick={() => {
+                        if (!reportOrders.length) {
+                          onToast(
+                            isEn
+                              ? 'No orders in this range to export.'
+                              : 'មិនទាន់មានការកម្ម៉ង់ក្នុងរយៈពេលនេះសម្រាប់ទាញយកទេ!'
+                          );
+                          return;
+                        }
+                        exportSalesWorkbookXlsx({
+                          shopName: shopSettings.shopName || shopSettings.brandTitle,
+                          brandTitle: shopSettings.brandTitle,
+                          lang,
+                          rangeLabel: reportRange,
+                          orders: reportOrders,
+                          topItems: salesReportSummary.topItems,
+                        });
+                        onToast(
+                          isEn
+                            ? '✓ Exported formatted Sales Excel (.xlsx)!'
+                            : '✓ បានទាញយករបាយការណ៍លក់ Excel (.xlsx) យ៉ាងស្អាត!'
+                        );
+                      }}
                       className="bg-[#0D4A3E] hover:bg-[#09352C] text-white text-[11px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
                     >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Excel (.xlsx)' : 'ទាញយក Excel (.xlsx)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExportOrdersCsv(reportOrders)}
+                      className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
+                    >
                       <Download className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Export Orders CSV' : 'Export វិក្កយបត្រ CSV'}</span>
+                      <span>{isEn ? 'Orders CSV' : 'CSV'}</span>
                     </button>
                     <button
                       type="button"
@@ -2674,7 +2720,15 @@ export function AdminDashboard({
                       className="bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] text-[11px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Export Best Sellers' : 'Export មុខទំនិញលក់ដាច់'}</span>
+                      <span>{isEn ? 'Best Sellers CSV' : 'លក់ដាច់ CSV'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('finance')}
+                      className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
+                    >
+                      <Wallet className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Income & Expense' : 'ចំណូល-ចំណាយ'}</span>
                     </button>
                   </div>
                 </div>
@@ -3179,6 +3233,27 @@ export function AdminDashboard({
               })}
             </div>
           )}
+        </motion.div>
+      )}
+
+      {/* Income & Expense Tab */}
+      {activeTab === 'finance' && (
+        <motion.div
+          key="tab-finance"
+          initial={shouldReduceMotion ? false : { opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
+          transition={{ duration: 0.2 }}
+        >
+          <AdminFinanceTab
+            lang={lang}
+            adminToken={adminToken}
+            shopSettings={shopSettings}
+            orders={orders}
+            onRequireReauth={onRequireReauth}
+            onViewOrderReceipt={(orderId) => setViewingReceiptOrderId(orderId)}
+            onToast={onToast}
+          />
         </motion.div>
       )}
 

@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion, useScroll, useSpring } from 
 import {
   Armchair,
   ArrowRight,
+  ArrowUp,
   BellRing,
   Bike,
   Check,
@@ -23,6 +24,7 @@ import {
   Minus,
   Plus,
   ReceiptText,
+  RotateCcw,
   Search,
   ShoppingBag,
   SlidersHorizontal,
@@ -168,8 +170,10 @@ export default function App() {
   const [activeDriverOrderId, setActiveDriverOrderId] = useState<string | null>(null);
   const [liveTrackOrderId, setLiveTrackOrderId] = useState<string | null>(null);
 
+  const [selectedMenuType, setSelectedMenuType] = useState<'all' | 'drink' | 'food'>('all');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showScrollTop, setShowScrollTop] = useState(false);
   const [cart, setCart] = useState<CartItem[]>(() => {
     const stored = safeGet<CartItem[]>('cafe_cart_v15', []);
     if (!Array.isArray(stored)) return [];
@@ -344,8 +348,11 @@ export default function App() {
 
   useEffect(() => {
     const cleanupAudio = initAudioUnlocker();
+    const onScroll = () => setShowScrollTop(window.scrollY > 520);
+    window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       cleanupAudio();
+      window.removeEventListener('scroll', onScroll);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
       if (alertBannerTimerRef.current) clearTimeout(alertBannerTimerRef.current);
     };
@@ -1066,15 +1073,19 @@ export default function App() {
 
   const filteredMenu = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return menuItems.filter(
-      (i) =>
-        (selectedCategory === 'All' || i.category === selectedCategory) &&
-        (!q ||
-          (i.name || '').toLowerCase().includes(q) ||
-          (i.nameEn || '').toLowerCase().includes(q) ||
-          (i.category || '').toLowerCase().includes(q))
-    );
-  }, [menuItems, selectedCategory, searchQuery]);
+    return menuItems.filter((i) => {
+      if (selectedMenuType !== 'all' && i.type !== selectedMenuType) return false;
+      if (selectedCategory !== 'All' && i.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        (i.name || '').toLowerCase().includes(q) ||
+        (i.nameEn || '').toLowerCase().includes(q) ||
+        (i.category || '').toLowerCase().includes(q) ||
+        (i.desc || '').toLowerCase().includes(q) ||
+        (i.descEn || '').toLowerCase().includes(q)
+      );
+    });
+  }, [menuItems, selectedMenuType, selectedCategory, searchQuery]);
 
   const isItemInStock = (item: MenuItem) =>
     item.available !== false && (typeof item.stockQty !== 'number' || item.stockQty > 0);
@@ -1199,6 +1210,14 @@ export default function App() {
     [orders, activeDriverOrderId]
   );
 
+  const myRecentPastOrder = useMemo(
+    () =>
+      orders.find(
+        (o) => myOrderIds.includes(o.id) && o.status === 'Completed' && Array.isArray(o.items) && o.items.length > 0
+      ) || null,
+    [orders, myOrderIds]
+  );
+
   const handleCopyPromoCode = () => {
     const code = shopSettings.promoCode?.trim();
     if (!code) return;
@@ -1219,7 +1238,23 @@ export default function App() {
     unitPrice: number;
     options: string;
   }) => {
-    setCart((prev) => [...prev, { cartId: Date.now() + Math.random(), ...payload }]);
+    setCart((prev) => {
+      const existingIdx = prev.findIndex(
+        (c) =>
+          c.name === payload.name &&
+          c.options === payload.options &&
+          Math.abs(Number(c.unitPrice) - Number(payload.unitPrice)) < 0.005
+      );
+      if (existingIdx >= 0) {
+        const next = [...prev];
+        next[existingIdx] = {
+          ...next[existingIdx],
+          qty: Math.min(99, next[existingIdx].qty + payload.qty),
+        };
+        return next;
+      }
+      return [...prev, { cartId: Date.now() + Math.random(), ...payload }];
+    });
     showToast(isEn ? 'Added to cart!' : 'បានដាក់ចូលកន្ត្រកហើយ!');
   };
 
@@ -1229,6 +1264,28 @@ export default function App() {
       const next = [...prev];
       next[idx] = { ...next[idx], qty: next[idx].qty + delta };
       if (next[idx].qty <= 0) next.splice(idx, 1);
+      return next;
+    });
+  };
+
+  const handleAdjustMenuItemQty = (item: MenuItem, delta: number) => {
+    const candidates = [item.name, item.nameEn].filter((x): x is string => Boolean(x));
+    setCart((prev) => {
+      let targetIdx = -1;
+      for (let i = prev.length - 1; i >= 0; i--) {
+        if (candidates.includes(prev[i].name)) {
+          targetIdx = i;
+          break;
+        }
+      }
+      if (targetIdx < 0) return prev;
+      const next = [...prev];
+      const nextQty = next[targetIdx].qty + delta;
+      if (nextQty <= 0) {
+        next.splice(targetIdx, 1);
+      } else {
+        next[targetIdx] = { ...next[targetIdx], qty: Math.min(99, nextQty) };
+      }
       return next;
     });
   };
@@ -2267,20 +2324,55 @@ export default function App() {
                   initial={{ opacity: 0, y: -6 }}
                   animate={{ opacity: 1, y: 0 }}
                   onClick={() => setReceiptState({ order: latestActiveOrder, tgUrl: '' })}
-                  className="w-full bg-white hover:bg-slate-50 border border-[#0D4A3E]/20 text-slate-900 px-3.5 py-2.5 rounded-2xl text-xs flex items-center justify-between gap-2 shadow-xs transition-colors"
+                  className="w-full bg-white hover:bg-slate-50/80 border border-[#0D4A3E]/20 text-slate-900 p-3.5 rounded-2xl text-xs shadow-xs transition-colors space-y-2.5 text-left"
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <ReceiptText className="w-4 h-4 text-[#0D4A3E] shrink-0" />
-                    <span className="truncate font-semibold">
-                      <span className="font-mono-num text-[#0D4A3E] font-bold">{latestActiveOrder.id}</span>
-                      {' · '}
-                      {getOrderStatusText(latestActiveOrder.status, lang)}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <ReceiptText className="w-4 h-4 text-[#0D4A3E] shrink-0" />
+                      <span className="truncate font-bold text-slate-900">
+                        <span className="font-mono-num text-[#0D4A3E]">{latestActiveOrder.id}</span>
+                        {' · '}
+                        {getOrderStatusText(latestActiveOrder.status, lang)}
+                      </span>
                     </span>
-                  </span>
-                  <span className="text-[11px] font-bold text-[#0D4A3E] shrink-0 inline-flex items-center gap-1">
-                    <span>{isEn ? 'View Bill' : 'មើលវិក្កយបត្រ'}</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </span>
+                    <span className="text-[11px] font-bold text-[#0D4A3E] shrink-0 inline-flex items-center gap-1">
+                      <span>{isEn ? 'View Bill' : 'មើលវិក្កយបត្រ'}</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['Pending', isEn ? 'Received' : 'ទទួលកម្ម៉ង់'],
+                        ['Brewing', isEn ? 'Preparing' : 'កំពុងរៀបចំ'],
+                        ['Ready', isEn ? 'Ready' : 'រួចរាល់'],
+                      ] as const
+                    ).map(([stepKey, stepLabel], sIdx) => {
+                      const rank =
+                        latestActiveOrder.status === 'Pending'
+                          ? 0
+                          : latestActiveOrder.status === 'Brewing'
+                            ? 1
+                            : 2;
+                      const done = rank >= sIdx;
+                      return (
+                        <div key={stepKey} className="space-y-1">
+                          <div
+                            className={`h-1.5 rounded-full transition-colors ${
+                              done ? 'bg-[#0D4A3E]' : 'bg-slate-200'
+                            }`}
+                          />
+                          <p
+                            className={`text-[10px] font-semibold truncate ${
+                              done ? 'text-[#0D4A3E]' : 'text-slate-400'
+                            }`}
+                          >
+                            {stepLabel}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </motion.button>
               )}
 
@@ -2638,14 +2730,68 @@ export default function App() {
                 )}
               </section>
 
+              {myRecentPastOrder && cart.length === 0 && (
+                <div className="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-[#E8F2EF] text-[#0D4A3E] flex items-center justify-center shrink-0">
+                      <RotateCcw className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">
+                        {isEn ? 'Order your favorite again?' : 'ចង់កម្ម៉ង់ម្តងទៀតភ្លាមៗទេ?'}
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {myRecentPastOrder.items.map((it) => `${it.qty}x ${it.name}`).join(', ')}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleReorder(myRecentPastOrder)}
+                    className="bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-3.5 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'Reorder 1-Tap' : 'កម្ម៉ង់ម្តងទៀត'}</span>
+                  </button>
+                </div>
+              )}
+
               <section id="menu-section" className="lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start pt-1">
                 <div className="lg:col-span-8 xl:col-span-9 space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <h2 className="font-bold text-slate-900 text-base sm:text-xl">{t.menuHeading}</h2>
-                      <span className="text-xs text-slate-500 font-mono-num">
-                        {filteredMenu.length} {t.itemsCountUnit}
-                      </span>
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <h2 className="font-bold text-slate-900 text-base sm:text-xl">{t.menuHeading}</h2>
+                        <span className="text-xs text-slate-500 font-mono-num">
+                          {filteredMenu.length} {t.itemsCountUnit}
+                        </span>
+                      </div>
+
+                      <div className="inline-flex p-1 bg-slate-100 rounded-xl gap-1">
+                        {(
+                          [
+                            ['all', isEn ? 'All' : 'ទាំងអស់'],
+                            ['drink', isEn ? 'Drinks' : 'ភេសជ្ជៈ'],
+                            ['food', isEn ? 'Food & Bakery' : 'អាហារ & នំ'],
+                          ] as const
+                        ).map(([mKey, mLabel]) => (
+                          <button
+                            key={mKey}
+                            type="button"
+                            onClick={() => {
+                              setSelectedMenuType(mKey);
+                              setSelectedCategory('All');
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
+                              selectedMenuType === mKey
+                                ? 'bg-white text-[#0D4A3E] shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {mLabel}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     <div className="flex gap-1.5 overflow-x-auto hide-scrollbar pb-1 max-w-full">
@@ -2684,8 +2830,19 @@ export default function App() {
                   </div>
 
                   {!filteredMenu.length ? (
-                    <div className="bg-white rounded-3xl border border-slate-200 py-14 text-center text-slate-400 text-sm">
-                      {t.noSearchResults}
+                    <div className="bg-white rounded-3xl border border-slate-200 py-14 px-4 text-center space-y-3">
+                      <p className="text-slate-500 text-sm">{t.noSearchResults}</p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          setSelectedCategory('All');
+                          setSelectedMenuType('all');
+                        }}
+                        className="bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-4 py-2 rounded-xl"
+                      >
+                        {isEn ? 'Show All Menu Items' : 'បង្ហាញម៉ឺនុយទាំងអស់ឡើងវិញ'}
+                      </button>
                     </div>
                   ) : (
                     <motion.div
@@ -2724,12 +2881,14 @@ export default function App() {
                                   );
                                 }
                               }}
-                              className={`group bg-white rounded-2xl p-2.5 sm:p-3.5 border border-slate-200/90 flex flex-col justify-between transition-all hover:shadow-md hover:border-[#0D4A3E]/30 ${
-                                inStock ? 'cursor-pointer' : 'opacity-65'
-                              }`}
+                              className={`group bg-white rounded-2xl p-2.5 sm:p-3.5 border flex flex-col justify-between transition-all hover:shadow-md ${
+                                inCartQty > 0
+                                  ? 'border-[#0D4A3E]/55 ring-1 ring-[#0D4A3E]/15'
+                                  : 'border-slate-200/90 hover:border-[#0D4A3E]/30'
+                              } ${inStock ? 'cursor-pointer' : 'opacity-65'}`}
                             >
                               <div>
-                                <div className="aspect-[4/3] w-full rounded-xl overflow-hidden bg-slate-100 mb-2.5 sm:mb-3 relative">
+                                <div className="aspect-[4/3] w-full rounded-xl overflow-hidden bg-[#F4F6F5] mb-2.5 sm:mb-3 relative">
                                   <img
                                     src={resolveAssetUrl(item.img, CAFE_ASSETS.icedLatte)}
                                     alt={displayName}
@@ -2776,8 +2935,8 @@ export default function App() {
                                 )}
                               </div>
 
-                              <div className="flex items-center justify-between mt-2.5 sm:mt-3 pt-2 border-t border-slate-100">
-                                <div className="font-mono-num">
+                              <div className="flex items-center justify-between mt-2.5 sm:mt-3 pt-2 border-t border-slate-100 gap-1.5">
+                                <div className="font-mono-num min-w-0 truncate">
                                   <span className="font-bold text-sm sm:text-base text-[#0D4A3E]">
                                     ${finalPrice.toFixed(2)}
                                   </span>
@@ -2787,24 +2946,57 @@ export default function App() {
                                     </span>
                                   )}
                                 </div>
-                                <motion.button
-                                  type="button"
-                                  whileTap={shouldReduceMotion ? undefined : { scale: 0.9 }}
-                                  disabled={!inStock}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setCustomizingItem(item);
-                                  }}
-                                  aria-label={`${isEn ? 'Order' : 'កម្ម៉ង់'} ${displayName}`}
-                                  className={`min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] rounded-xl text-white flex items-center justify-center disabled:bg-slate-300 transition-all shadow-xs ${
-                                    inCartQty > 0
-                                      ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 px-2.5 gap-1 font-mono-num text-xs font-bold'
-                                      : 'bg-[#0D4A3E] hover:bg-[#09352C]'
-                                  }`}
-                                >
-                                  <Plus className="w-4 h-4 shrink-0" />
-                                  {inCartQty > 0 && <span>{inCartQty}</span>}
-                                </motion.button>
+                                {inCartQty > 0 && inStock ? (
+                                  <div
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="inline-flex items-center bg-[#0D4A3E] text-white rounded-xl p-0.5 shadow-xs shrink-0"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAdjustMenuItemQty(item, -1)}
+                                      aria-label={isEn ? `Remove one ${displayName}` : `បន្ថយ ${displayName}`}
+                                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg hover:bg-white/15 flex items-center justify-center"
+                                    >
+                                      <Minus className="w-3.5 h-3.5" />
+                                    </button>
+                                    <span className="px-1.5 text-xs font-bold font-mono-num tabular-nums min-w-[20px] text-center">
+                                      {inCartQty}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAdjustMenuItemQty(item, 1)}
+                                      aria-label={isEn ? `Add one more ${displayName}` : `បន្ថែម ${displayName}`}
+                                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg hover:bg-white/15 flex items-center justify-center"
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <motion.button
+                                    type="button"
+                                    whileTap={shouldReduceMotion ? undefined : { scale: 0.9 }}
+                                    disabled={!inStock}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (!inStock) return;
+                                      if (item.type === 'food') {
+                                        handleAddToCart({
+                                          name: displayName,
+                                          img: resolveAssetUrl(item.img, CAFE_ASSETS.butterCroissant),
+                                          qty: 1,
+                                          unitPrice: finalPrice,
+                                          options: isEn ? 'Regular' : 'ធម្មតា',
+                                        });
+                                      } else {
+                                        setCustomizingItem(item);
+                                      }
+                                    }}
+                                    aria-label={`${isEn ? 'Order' : 'កម្ម៉ង់'} ${displayName}`}
+                                    className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] rounded-xl text-white bg-[#0D4A3E] hover:bg-[#09352C] flex items-center justify-center disabled:bg-slate-300 transition-all shadow-xs shrink-0"
+                                  >
+                                    <Plus className="w-4 h-4 shrink-0" />
+                                  </motion.button>
+                                )}
                               </div>
                             </motion.article>
                           );
@@ -3483,6 +3675,23 @@ export default function App() {
                 <span className="bg-white text-[#0D4A3E] font-bold text-xs px-3.5 py-2 rounded-xl">
                   {t.orderNow}
                 </span>
+              </motion.button>
+            )}
+          </AnimatePresence>
+          <AnimatePresence>
+            {showScrollTop && (
+              <motion.button
+                type="button"
+                initial={{ opacity: 0, scale: 0.85 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.85 }}
+                onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                aria-label={isEn ? 'Back to top' : 'ឡើងទៅលើវិញ'}
+                className={`fixed right-4 ${
+                  cartCount > 0 ? 'bottom-24 lg:bottom-6' : 'bottom-6'
+                } z-30 w-10 h-10 rounded-full bg-white border border-slate-200 text-slate-700 hover:text-[#0D4A3E] hover:border-[#0D4A3E]/40 shadow-md flex items-center justify-center transition-colors`}
+              >
+                <ArrowUp className="w-4 h-4" />
               </motion.button>
             )}
           </AnimatePresence>

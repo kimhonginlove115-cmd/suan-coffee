@@ -210,3 +210,22 @@ export interface AuthCapabilities {
   phoneOtpChannel: 'telegram_gateway' | 'twilio' | 'sms_webhook' | 'none';
   botUsername: string;
 }
+
+export type FinanceEntryType = 'income' | 'expense';
+export type FinancePaymentMethod = 'Cash' | 'KHQR / ABA' | 'Bank Transfer';
+
+export interface FinanceEntry {
+  id: string;
+  type: FinanceEntryType;
+  category: string;
+  title: string;
+  amount: number;
+  currencyInput?: 'USD' | 'KHR';
+  amountKhr?: number;
+  paymentMethod: FinancePaymentMethod;
+  date: string; // YYYY-MM-DD
+  note?: string;
+  createdAt: number;
+  updatedAt?: number;
+}
+

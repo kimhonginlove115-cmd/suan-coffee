@@ -98,11 +98,27 @@ interface ShopReviewRecord {
   submittedAt: number;
 }
 
+interface FinanceEntryRecord {
+  id: string;
+  type: 'income' | 'expense';
+  category: string;
+  title: string;
+  amount: number;
+  currencyInput?: 'USD' | 'KHR';
+  amountKhr?: number;
+  paymentMethod: 'Cash' | 'KHQR / ABA' | 'Bank Transfer';
+  date: string;
+  note?: string;
+  createdAt: number;
+  updatedAt?: number;
+}
+
 interface PersistedDatabase {
   sessionSecret: string;
   members: MemberRecord[];
   orders: Record<string, unknown>[];
   reviews?: ShopReviewRecord[];
+  financeEntries?: FinanceEntryRecord[];
   menuItems: Record<string, unknown>[] | null;
   toppings: Record<string, unknown>[] | null;
   shopSettings: Record<string, unknown> | null;
@@ -125,6 +141,7 @@ function loadDatabase(): PersistedDatabase {
     members: [],
     orders: [],
     reviews: [],
+    financeEntries: [],
     menuItems: null,
     toppings: null,
     shopSettings: null,
@@ -162,6 +179,7 @@ function loadDatabase(): PersistedDatabase {
         members: Array.isArray(parsed.members) ? parsed.members : [],
         orders: Array.isArray(parsed.orders) ? parsed.orders : [],
         reviews: Array.isArray(parsed.reviews) ? parsed.reviews : [],
+        financeEntries: Array.isArray(parsed.financeEntries) ? parsed.financeEntries : [],
         usedPaymentRefs: Array.isArray(parsed.usedPaymentRefs) ? parsed.usedPaymentRefs : [],
       };
     }
@@ -4525,6 +4543,79 @@ app.post('/api/admin/members/:id/points', (req, res) => {
   member.points = Math.max(0, (member.points || 0) + delta);
   flushDb();
   return res.json({ ok: true, member: toPublicMember(member) });
+});
+
+function sortFinanceEntries(list: FinanceEntryRecord[]): FinanceEntryRecord[] {
+  return [...list].sort(
+    (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || Number(b.createdAt || 0) - Number(a.createdAt || 0)
+  );
+}
+
+app.get('/api/admin/finance', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const list = Array.isArray(db.financeEntries) ? sortFinanceEntries(db.financeEntries) : [];
+  return res.json({ ok: true, entries: list });
+});
+
+app.post('/api/admin/finance', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const raw = (req.body || {}) as Record<string, unknown>;
+  const type = raw.type === 'income' ? 'income' : 'expense';
+  const title = String(raw.title || '').trim().slice(0, 140);
+  const category = String(raw.category || '').trim().slice(0, 80);
+  const amount = Math.round(Number(raw.amount || 0) * 100) / 100;
+  const dateRaw = String(raw.date || '').trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw) ? dateRaw : new Date().toISOString().slice(0, 10);
+  const paymentMethodRaw = String(raw.paymentMethod || 'Cash').trim();
+  const paymentMethod: FinanceEntryRecord['paymentMethod'] =
+    paymentMethodRaw === 'KHQR / ABA' || paymentMethodRaw === 'Bank Transfer' ? paymentMethodRaw : 'Cash';
+  const currencyInput = raw.currencyInput === 'KHR' ? 'KHR' : 'USD';
+  const amountKhr =
+    currencyInput === 'KHR' && Number.isFinite(Number(raw.amountKhr)) && Number(raw.amountKhr) > 0
+      ? Math.round(Number(raw.amountKhr))
+      : undefined;
+  const note = String(raw.note || '').trim().slice(0, 300) || undefined;
+
+  if (!title || !category || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) {
+    return res.status(400).json({ ok: false, error: 'សូមបញ្ចូលប្រភេទ បរិយាយ និងទឹកប្រាក់ត្រឹមត្រូវ (> $0)' });
+  }
+
+  if (!Array.isArray(db.financeEntries)) db.financeEntries = [];
+  const rawId = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : '';
+  const existingIdx = rawId ? db.financeEntries.findIndex((e) => e.id === rawId) : -1;
+  const now = Date.now();
+
+  const entry: FinanceEntryRecord = {
+    id: rawId || `FIN-${now.toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+    type,
+    category,
+    title,
+    amount,
+    currencyInput,
+    ...(amountKhr ? { amountKhr } : {}),
+    paymentMethod,
+    date,
+    ...(note ? { note } : {}),
+    createdAt: existingIdx >= 0 ? db.financeEntries[existingIdx].createdAt || now : now,
+    updatedAt: existingIdx >= 0 ? now : undefined,
+  };
+
+  if (existingIdx >= 0) {
+    db.financeEntries[existingIdx] = entry;
+  } else {
+    db.financeEntries.unshift(entry);
+  }
+  flushDb();
+  return res.json({ ok: true, entry, entries: sortFinanceEntries(db.financeEntries) });
+});
+
+app.delete('/api/admin/finance/:id', (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const targetId = String(req.params.id || '').trim();
+  if (!Array.isArray(db.financeEntries)) db.financeEntries = [];
+  db.financeEntries = db.financeEntries.filter((e) => e.id !== targetId);
+  flushDb();
+  return res.json({ ok: true, entries: sortFinanceEntries(db.financeEntries) });
 });
 
 app.delete('/api/orders/:id', (req, res) => {
