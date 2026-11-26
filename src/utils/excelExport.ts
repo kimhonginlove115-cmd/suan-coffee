@@ -477,6 +477,9 @@ export interface UnifiedLedgerRow {
   paymentMethod: string;
   amount: number;
   note?: string;
+  isArchivedOrder?: boolean;
+  sourceOrderId?: string;
+  orderPaid?: boolean;
 }
 
 export interface FinanceExportParams {
@@ -572,7 +575,7 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
         { v: Math.round(summary.orderIncome * rate), s: STYLE.CELL_KHR },
         {
           v: params.includeOrders
-            ? `${orders.length} ${isEn ? 'orders' : 'វិក្កយបត្រ'}${params.verifiedOrdersOnly ? (isEn ? ' (Verified Paid Only)' : ' (តែទូទាត់រួច)') : ''}`
+            ? `${orders.length + ledgerRows.filter((r) => r.isArchivedOrder).length} ${isEn ? 'orders' : 'វិក្កយបត្រ'}${params.verifiedOrdersOnly ? (isEn ? ' (Verified Paid Only)' : ' (តែទូទាត់រួច)') : ''}`
             : isEn
               ? 'Excluded by filter'
               : 'បានបិទមិនរាប់បញ្ចូល',
@@ -751,7 +754,17 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
         { v: row.title, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: row.paymentMethod, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         {
-          v: row.source === 'order' ? (isEn ? 'Order' : 'វិក្កយបត្រ') : isEn ? 'Manual' : 'កត់ត្រា',
+          v: row.isArchivedOrder
+            ? isEn
+              ? 'Order (Saved)'
+              : 'វិក្កយបត្រ (រក្សាទុក)'
+            : row.source === 'order'
+              ? isEn
+                ? 'Order'
+                : 'វិក្កយបត្រ'
+              : isEn
+                ? 'Manual'
+                : 'កត់ត្រា',
           s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER,
         },
         { v: isInc ? incVal : 0, s: isInc ? STYLE.CELL_INCOME_USD : isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
@@ -942,12 +955,38 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
     });
   });
 
-  if (orders.length > 0) {
-    const ordEnd = ordStart + orders.length - 1;
+  const archivedOrderRows = params.includeOrders ? ledgerRows.filter((r) => r.isArchivedOrder) : [];
+  archivedOrderRows.forEach((ar, idx) => {
+    const rowIdx = orders.length + idx;
+    const isAlt = rowIdx % 2 === 1;
+    const gt = Number(ar.amount || 0);
+    sumSub += gt;
+    sumGrand += gt;
+    ordersRowsXml.push({
+      height: 22,
+      cells: [
+        { v: ar.sourceOrderId || ar.id, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
+        { v: ar.date, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
+        { v: isEn ? 'Saved Order' : 'រក្សាទុក', s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
+        { v: ar.title, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
+        { v: ar.paymentMethod, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
+        { v: ar.orderPaid ? 'PAID' : 'SAVED', s: ar.orderPaid ? STYLE.CELL_INCOME_USD : STYLE.CELL_TEXT },
+        { v: ar.note || '-', s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
+        { v: gt, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
+        { v: 0, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
+        { v: 0, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
+        { v: gt, s: STYLE.CELL_INCOME_USD },
+      ],
+    });
+  });
+
+  const totalOrdersCount = orders.length + archivedOrderRows.length;
+  if (totalOrdersCount > 0) {
+    const ordEnd = ordStart + totalOrdersCount - 1;
     ordersRowsXml.push({
       height: 26,
       cells: [
-        { v: `${isEn ? 'TOTAL' : 'សរុប'} (${orders.length})`, s: STYLE.TOTAL_LABEL, colSpan: 7 },
+        { v: `${isEn ? 'TOTAL' : 'សរុប'} (${totalOrdersCount})`, s: STYLE.TOTAL_LABEL, colSpan: 7 },
         { f: `SUM(H${ordStart}:H${ordEnd})`, v: Number(sumSub.toFixed(2)), s: STYLE.TOTAL_USD },
         { f: `SUM(I${ordStart}:I${ordEnd})`, v: Number(sumDisc.toFixed(2)), s: STYLE.TOTAL_USD },
         { f: `SUM(J${ordStart}:J${ordEnd})`, v: Number(sumFee.toFixed(2)), s: STYLE.TOTAL_USD },

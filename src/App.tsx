@@ -40,6 +40,7 @@ import type {
   CartItem,
   Coords,
   DriverInfo,
+  FinanceEntry,
   Member,
   MenuItem,
   Order,
@@ -287,6 +288,24 @@ export default function App() {
     return Array.isArray(stored) ? stored : [];
   });
   const [serverPersistent, setServerPersistent] = useState(true);
+  const [financeEntries, setFinanceEntries] = useState<FinanceEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('cafe_finance_entries_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as FinanceEntry[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const handleFinanceEntriesChange = useCallback((next: FinanceEntry[]) => {
+    setFinanceEntries(next);
+    try {
+      localStorage.setItem('cafe_finance_entries_v1', JSON.stringify(next.slice(0, 500)));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alertBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastOrderCountRef = useRef(orders.length);
@@ -1506,20 +1525,89 @@ export default function App() {
     );
   };
 
-  const deleteOrderFromBackends = async (orderIds: string[]) => {
+  useEffect(() => {
+    if (!adminToken) return;
+    const ctrl = new AbortController();
+    fetchWithTimeout(
+      '/api/admin/finance',
+      {
+        headers: { Authorization: `Bearer ${adminToken}` },
+        signal: ctrl.signal,
+      },
+      10000
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { ok?: boolean; entries?: FinanceEntry[] } | null) => {
+        if (data?.ok && Array.isArray(data.entries)) {
+          handleFinanceEntriesChange(data.entries);
+        }
+      })
+      .catch(() => {
+        // retain cached entries
+      });
+    return () => ctrl.abort();
+  }, [adminToken, handleFinanceEntriesChange]);
+
+  const toLocalYmd = (ms?: number) => {
+    const d = ms ? new Date(ms) : new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const buildLocalArchivedEntry = (order: Order): FinanceEntry => {
+    const itemsShort = (order.items || [])
+      .slice(0, 3)
+      .map((it) => `${Math.max(1, Number(it.qty) || 1)}x ${it.name}`)
+      .join(', ');
+    const extraCount = Math.max(0, (order.items || []).length - 3);
+    const typeText = order.type === 'dinein' ? `តុ ${order.customer?.tableNum || '1'}` : 'ដឹកជញ្ជូន';
+    return {
+      id: `FIN-ORD-${order.id}`,
+      type: 'income',
+      category: 'ការលក់ (Orders)',
+      title: `${order.id} · ${order.customer?.name || 'អតិថិជន'}${
+        itemsShort ? ` (${itemsShort}${extraCount > 0 ? ` +${extraCount}` : ''})` : ''
+      }`,
+      amount: Math.round(Number(order.grandTotal || 0) * 100) / 100,
+      currencyInput: 'USD',
+      paymentMethod: order.payment === 'KHQR / ABA' ? 'KHQR / ABA' : 'Cash',
+      date: toLocalYmd(order.createdAt),
+      note: `${order.paymentVerified ? 'ទូទាត់រួច' : 'រក្សាទុកពីការកម្ម៉ង់'} · ${typeText}`,
+      entryKind: 'archived_order',
+      sourceOrderId: order.id,
+      orderPaid: Boolean(order.paymentVerified),
+      createdAt: order.createdAt || Date.now(),
+    };
+  };
+
+  const deleteOrderFromBackends = async (
+    orderIds: string[],
+    options?: { keepIncome?: boolean; localDate?: string }
+  ): Promise<FinanceEntry[] | null> => {
+    const keepIncome = options?.keepIncome !== false;
     const fb = getFirebaseBase(shopSettings.firebaseUrl);
+    let latestEntries: FinanceEntry[] | null = null;
     const tasks: Promise<unknown>[] = [];
     for (const id of orderIds) {
       if (adminToken) {
+        const qs = new URLSearchParams({
+          keepIncome: keepIncome ? '1' : '0',
+          ...(options?.localDate ? { date: options.localDate } : {}),
+        }).toString();
         tasks.push(
           fetchWithTimeout(
-            `/api/orders/${encodeURIComponent(id)}`,
+            `/api/orders/${encodeURIComponent(id)}?${qs}`,
             {
               method: 'DELETE',
               headers: { Authorization: `Bearer ${adminToken}` },
             },
             8000
           )
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { entries?: FinanceEntry[] } | null) => {
+              if (data && Array.isArray(data.entries)) {
+                latestEntries = data.entries;
+              }
+            })
         );
       }
       if (fb) {
@@ -1529,9 +1617,13 @@ export default function App() {
       }
     }
     if (tasks.length > 0) await Promise.allSettled(tasks);
+    return latestEntries;
   };
 
-  const handleDeleteOrder = async (orderId: string) => {
+  const handleDeleteOrder = async (orderId: string, options?: { keepIncome?: boolean }) => {
+    const keepIncome = options?.keepIncome !== false;
+    const targetOrder = orders.find((o) => o.id === orderId);
+    const localDate = targetOrder?.createdAt ? toLocalYmd(targetOrder.createdAt) : toLocalYmd();
     clearingOrdersRef.current = true;
     setOrders((prev) => {
       const next = prev.filter((o) => o.id !== orderId);
@@ -1540,11 +1632,33 @@ export default function App() {
     });
     prevOrderStatusesRef.current.delete(orderId);
     try {
-      await deleteOrderFromBackends([orderId]);
+      const serverEntries = await deleteOrderFromBackends([orderId], { keepIncome, localDate });
+      if (serverEntries) {
+        handleFinanceEntriesChange(serverEntries);
+      } else if (keepIncome && targetOrder && Number(targetOrder.grandTotal || 0) > 0) {
+        const archived = buildLocalArchivedEntry(targetOrder);
+        const filtered = financeEntries.filter(
+          (e) => e.id !== archived.id && !(e.entryKind === 'archived_order' && e.sourceOrderId === orderId)
+        );
+        handleFinanceEntriesChange([archived, ...filtered]);
+      }
     } finally {
       clearingOrdersRef.current = false;
     }
-    showToast(isEn ? `Deleted order ${orderId}` : `បានលុបការកម្ម៉ង់ ${orderId} រួចរាល់!`);
+    const amt = Number(targetOrder?.grandTotal || 0);
+    if (keepIncome && amt > 0) {
+      showToast(
+        isEn
+          ? `✓ Deleted ${orderId} — preserved $${amt.toFixed(2)} in Income Book!`
+          : `✓ បានលុប ${orderId} — រក្សាទុកចំណូល $${amt.toFixed(2)} ក្នុងបញ្ជីចំណូល!`
+      );
+    } else {
+      showToast(
+        isEn
+          ? `Deleted order ${orderId} completely`
+          : `បានលុបការកម្ម៉ង់ ${orderId} ទាំងស្រុងរួចរាល់!`
+      );
+    }
   };
 
   const handleSendOrderToTelegram = async (orderId: string): Promise<boolean> => {
@@ -2035,6 +2149,8 @@ export default function App() {
           menuItems={menuItems}
           toppings={toppings}
           orders={orders}
+          financeEntries={financeEntries}
+          onFinanceEntriesChange={handleFinanceEntriesChange}
           shopReviews={shopReviews}
           members={members}
           shopSettings={shopSettings}
@@ -2081,18 +2197,65 @@ export default function App() {
           onDeleteReview={handleDeleteShopReview}
           onClearCompletedOrders={async () => {
             const completed = orders.filter((o) => o.status === 'Completed');
+            if (completed.length === 0) {
+              showToast(isEn ? 'No completed orders to clear.' : 'មិនទាន់មានការកម្ម៉ង់រួចរាល់សម្រាប់សម្អាតទេ។');
+              return;
+            }
             const remaining = orders.filter((o) => o.status !== 'Completed');
+            const totalClearedAmt = completed.reduce((s, o) => s + Number(o.grandTotal || 0), 0);
             clearingOrdersRef.current = true;
             setOrders(remaining);
             lastOrderCountRef.current = remaining.length;
             try {
-              if (completed.length > 0) {
-                await deleteOrderFromBackends(completed.map((o) => o.id));
+              let synced = false;
+              if (adminToken) {
+                const res = await fetchWithTimeout(
+                  '/api/admin/orders/clear-completed',
+                  {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${adminToken}`,
+                    },
+                    body: JSON.stringify({ keepIncome: true }),
+                  },
+                  10000
+                ).catch(() => null);
+                const data = (res && res.ok ? await res.json().catch(() => null) : null) as {
+                  ok?: boolean;
+                  entries?: FinanceEntry[];
+                } | null;
+                if (data?.ok && Array.isArray(data.entries)) {
+                  handleFinanceEntriesChange(data.entries);
+                  synced = true;
+                }
+              }
+              const fb = getFirebaseBase(shopSettings.firebaseUrl);
+              if (fb) {
+                await Promise.allSettled(
+                  completed.map((o) =>
+                    fetchWithTimeout(`${fb}/orders/${encodeURIComponent(o.id)}.json`, { method: 'DELETE' }, 8000)
+                  )
+                );
+              }
+              if (!synced) {
+                const newArchived = completed
+                  .filter((o) => Number(o.grandTotal || 0) > 0)
+                  .map((o) => buildLocalArchivedEntry(o));
+                if (newArchived.length > 0) {
+                  const archIds = new Set(newArchived.map((a) => a.id));
+                  const kept = financeEntries.filter((e) => !archIds.has(e.id));
+                  handleFinanceEntriesChange([...newArchived, ...kept]);
+                }
               }
             } finally {
               clearingOrdersRef.current = false;
             }
-            showToast(isEn ? 'Cleared completed orders!' : 'បានសម្អាត Order ដែលរួចរាល់!');
+            showToast(
+              isEn
+                ? `✓ Cleared ${completed.length} orders — $${totalClearedAmt.toFixed(2)} saved to Income Book!`
+                : `✓ បានសម្អាត ${completed.length} ការកម្ម៉ង់ — រក្សាទុកចំណូល $${totalClearedAmt.toFixed(2)} ក្នុងបញ្ជីចំណូល!`
+            );
           }}
           onOpenDriverConsole={handleOpenDriverConsole}
           onOpenDriverPortal={handleOpenDriverPortal}
@@ -3007,17 +3170,17 @@ export default function App() {
                 </div>
 
                 {/* Desktop Sticky Order Bag Sidebar */}
-                <aside className="hidden lg:flex lg:flex-col lg:col-span-4 xl:col-span-3 sticky top-24 bg-white rounded-3xl border border-slate-200/90 shadow-sm overflow-hidden">
-                  <div className="bg-[#0D4A3E] text-white px-5 py-4 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
+                <aside className="hidden lg:flex lg:flex-col lg:col-span-4 xl:col-span-3 sticky top-24 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                  <div className="bg-[#0B1715] text-white px-4 py-3.5 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
                       <ShoppingBag className="w-4 h-4 text-amber-300" />
-                      <h3 className="font-bold text-sm">{t.cartTitle}</h3>
+                      <h3 className="font-bold text-xs tracking-wide">{t.cartTitle}</h3>
                     </div>
                     <motion.span
                       key={cartCount}
                       initial={shouldReduceMotion ? false : { scale: 0.7 }}
                       animate={{ scale: 1 }}
-                      className="bg-amber-400 text-slate-900 font-mono-num text-xs font-bold px-2 py-0.5 rounded-lg"
+                      className="bg-amber-400 text-slate-900 font-mono-num tabular-nums text-[11px] font-bold px-2 py-0.5 rounded-md"
                     >
                       {cartCount}
                     </motion.span>
@@ -3183,7 +3346,7 @@ export default function App() {
                         <p className="text-[11px] font-semibold text-[#0D4A3E]">{promoSummaryText}</p>
                       </div>
                     ) : (
-                      <div className="space-y-2 max-h-[300px] overflow-y-auto pr-0.5 border-t border-slate-100 pt-3">
+                      <div className="divide-y divide-slate-100 max-h-[300px] overflow-y-auto pr-0.5 border-t border-slate-100">
                         <AnimatePresence initial={false}>
                           {cart.map((item, idx) => (
                             <motion.div
@@ -3192,37 +3355,37 @@ export default function App() {
                               animate={{ opacity: 1, x: 0 }}
                               exit={shouldReduceMotion ? undefined : { opacity: 0, x: -12 }}
                               transition={{ duration: 0.2 }}
-                              className="bg-slate-50 rounded-xl p-2.5 flex items-center justify-between gap-2"
+                              className="py-2.5 flex items-center justify-between gap-2.5"
                             >
                               <img
                                 src={resolveAssetUrl(item.img, CAFE_ASSETS.icedLatte)}
                                 alt={item.name}
                                 referrerPolicy="no-referrer"
                                 onError={(e) => handleImgFallback(e, CAFE_ASSETS.icedLatte)}
-                                className="w-10 h-10 rounded-lg object-cover shrink-0 bg-white"
+                                className="w-9 h-9 rounded-lg object-cover shrink-0 bg-slate-100 border border-slate-200/60"
                               />
                               <div className="min-w-0 flex-1">
                                 <p className="font-bold text-xs text-slate-900 truncate">{item.name}</p>
                                 <p className="text-[10px] text-slate-500 truncate">{item.options}</p>
-                                <p className="text-[11px] font-bold font-mono-num text-[#0D4A3E] mt-0.5">
+                                <p className="text-[11px] font-bold font-mono-num tabular-nums text-[#0D4A3E] mt-0.5">
                                   ${(item.unitPrice * item.qty).toFixed(2)}
                                 </p>
                               </div>
-                              <div className="flex items-center gap-1 shrink-0">
+                              <div className="inline-flex items-center border border-slate-200 rounded-lg bg-slate-50 shrink-0">
                                 <button
                                   type="button"
                                   onClick={() => handleChangeCartQty(idx, -1)}
                                   aria-label={isEn ? 'Decrease' : 'បន្ថយ'}
-                                  className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-slate-700"
+                                  className="w-6 h-6 flex items-center justify-center text-slate-600 hover:text-slate-900"
                                 >
                                   <Minus className="w-3 h-3" />
                                 </button>
-                                <span className="text-xs font-bold font-mono-num w-4 text-center">{item.qty}</span>
+                                <span className="text-xs font-bold font-mono-num tabular-nums w-5 text-center">{item.qty}</span>
                                 <button
                                   type="button"
                                   onClick={() => handleChangeCartQty(idx, 1)}
                                   aria-label={isEn ? 'Increase' : 'បន្ថែម'}
-                                  className="w-6 h-6 rounded-md bg-white border border-slate-200 hover:bg-slate-100 flex items-center justify-center text-slate-700"
+                                  className="w-6 h-6 flex items-center justify-center text-slate-600 hover:text-slate-900"
                                 >
                                   <Plus className="w-3 h-3" />
                                 </button>

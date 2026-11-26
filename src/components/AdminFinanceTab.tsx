@@ -34,6 +34,8 @@ interface AdminFinanceTabProps {
   adminToken: string | null;
   shopSettings: ShopSettings;
   orders: Order[];
+  entries?: FinanceEntry[];
+  onEntriesChange?: (next: FinanceEntry[]) => void;
   onRequireReauth: () => void;
   onViewOrderReceipt: (orderId: string) => void;
   onToast: (msg: string) => void;
@@ -166,6 +168,8 @@ export function AdminFinanceTab({
   adminToken,
   shopSettings,
   orders,
+  entries: entriesProp,
+  onEntriesChange,
   onRequireReauth,
   onViewOrderReceipt,
   onToast,
@@ -174,8 +178,15 @@ export function AdminFinanceTab({
   const khrRate = Math.max(100, Number(shopSettings.khqrKhrRate) || 4100);
   const todayStr = toLocalDateStr();
 
-  const [entries, setEntries] = useState<FinanceEntry[]>(() => loadCachedFinanceEntries());
-  const [loading, setLoading] = useState<boolean>(true);
+  const [internalEntries, setInternalEntries] = useState<FinanceEntry[]>(() => entriesProp ?? loadCachedFinanceEntries());
+  const entries = entriesProp ?? internalEntries;
+  const applyEntries = (next: FinanceEntry[]) => {
+    setInternalEntries(next);
+    saveCachedFinanceEntries(next);
+    if (onEntriesChange) onEntriesChange(next);
+  };
+
+  const [loading, setLoading] = useState<boolean>(!entriesProp);
   const [saving, setSaving] = useState<boolean>(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -210,7 +221,7 @@ export function AdminFinanceTab({
       return;
     }
     const ctrl = new AbortController();
-    setLoading(true);
+    if (entries.length === 0) setLoading(true);
     fetchWithTimeout(
       '/api/admin/finance',
       {
@@ -228,8 +239,9 @@ export function AdminFinanceTab({
       })
       .then((data: { ok?: boolean; entries?: FinanceEntry[] } | null) => {
         if (data?.ok && Array.isArray(data.entries)) {
-          setEntries(data.entries);
+          setInternalEntries(data.entries);
           saveCachedFinanceEntries(data.entries);
+          if (onEntriesChange) onEntriesChange(data.entries);
         }
       })
       .catch(() => {
@@ -378,8 +390,7 @@ export function AdminFinanceTab({
           return;
         }
         if (Array.isArray(data.entries)) {
-          setEntries(data.entries);
-          saveCachedFinanceEntries(data.entries);
+          applyEntries(data.entries);
         }
       } else {
         const now = Date.now();
@@ -399,8 +410,7 @@ export function AdminFinanceTab({
         const next = editingId
           ? entries.map((it) => (it.id === editingId ? { ...it, ...localEntry, createdAt: it.createdAt } : it))
           : [localEntry, ...entries];
-        setEntries(next);
-        saveCachedFinanceEntries(next);
+        applyEntries(next);
       }
 
       onToast(
@@ -450,13 +460,11 @@ export function AdminFinanceTab({
           entries?: FinanceEntry[];
         };
         if (res.ok && data.ok && Array.isArray(data.entries)) {
-          setEntries(data.entries);
-          saveCachedFinanceEntries(data.entries);
+          applyEntries(data.entries);
         }
       } else {
         const next = entries.filter((e) => e.id !== id);
-        setEntries(next);
-        saveCachedFinanceEntries(next);
+        applyEntries(next);
       }
       setConfirmDeleteId(null);
       onToast(isEn ? 'Deleted transaction' : 'បានលុបប្រតិបត្តិការរួចរាល់');
@@ -500,7 +508,7 @@ export function AdminFinanceTab({
   };
 
   const periodManualEntries = useMemo(
-    () => entries.filter((e) => inDateWindow(e.date || todayStr)),
+    () => entries.filter((e) => e.entryKind !== 'archived_order' && inDateWindow(e.date || todayStr)),
     [entries, dateRange]
   );
 
@@ -511,6 +519,16 @@ export function AdminFinanceTab({
       return inDateWindow(dStr);
     });
   }, [orders, verifiedOrdersOnly, dateRange, todayStr]);
+
+  const periodArchivedOrderEntries = useMemo(() => {
+    const activeIds = new Set(orders.map((o) => o.id));
+    return entries.filter((e) => {
+      if (e.entryKind !== 'archived_order') return false;
+      if (e.sourceOrderId && activeIds.has(e.sourceOrderId)) return false;
+      if (verifiedOrdersOnly && e.orderPaid === false) return false;
+      return inDateWindow(e.date || todayStr);
+    });
+  }, [entries, orders, verifiedOrdersOnly, dateRange, todayStr]);
 
   // Unified Cashflow Rows inside Date Window (prior to type/category/search filters)
   const periodLedgerRows = useMemo<UnifiedLedgerRow[]>(() => {
@@ -554,10 +572,26 @@ export function AdminFinanceTab({
       };
     });
 
-    return [...manualRows, ...orderRows].sort(
+    const archivedOrderRows: UnifiedLedgerRow[] = periodArchivedOrderEntries.map((e) => ({
+      id: e.id,
+      date: e.date || todayStr,
+      createdAt: e.createdAt || 0,
+      type: 'income',
+      source: 'order',
+      isArchivedOrder: true,
+      sourceOrderId: e.sourceOrderId,
+      orderPaid: e.orderPaid,
+      category: isEn ? 'Order Sales' : 'ការលក់ (Orders)',
+      title: e.title,
+      paymentMethod: e.paymentMethod || 'Cash',
+      amount: Number(e.amount || 0),
+      note: e.note || (isEn ? 'Saved after order deleted' : 'រក្សាទុកពី Order ដែលបានលុប'),
+    }));
+
+    return [...manualRows, ...orderRows, ...archivedOrderRows].sort(
       (a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt
     );
-  }, [periodManualEntries, periodOrders, includeOrders, isEn, todayStr]);
+  }, [periodManualEntries, periodOrders, periodArchivedOrderEntries, includeOrders, isEn, todayStr]);
 
   // Period Financial Summary (always reflects the full selected Period + Order toggle)
   const financialSummary = useMemo(() => {
@@ -1094,8 +1128,8 @@ export function AdminFinanceTab({
               />
               <span className="font-semibold text-slate-700 whitespace-nowrap">
                 {isEn
-                  ? `Include Order Sales (${periodOrders.length})`
-                  : `បូកបញ្ចូលការលក់ពី Orders (${periodOrders.length})`}
+                  ? `Include Order Sales (${periodOrders.length + periodArchivedOrderEntries.length})`
+                  : `បូកបញ្ចូលការលក់ពី Orders (${periodOrders.length + periodArchivedOrderEntries.length})`}
               </span>
             </label>
 
@@ -1429,10 +1463,11 @@ export function AdminFinanceTab({
                 <tbody className="divide-y divide-slate-100">
                   {filteredRows.map((row) => {
                     const isIncome = row.type === 'income';
-                    const manualEntry = row.source === 'manual' ? manualEntriesMap.get(row.id) : undefined;
+                    const entryRecord =
+                      row.source === 'manual' || row.isArchivedOrder ? manualEntriesMap.get(row.id) : undefined;
                     const isConfirmingDel = confirmDeleteId === row.id;
                     return (
-                      <tr key={`${row.source}-${row.id}`} className="hover:bg-slate-50/80 transition-colors">
+                      <tr key={`${row.source}-${row.isArchivedOrder ? 'arch-' : ''}${row.id}`} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-2.5 px-3.5 font-mono-num tabular-nums text-slate-600 whitespace-nowrap">
                           {row.date}
                         </td>
@@ -1459,8 +1494,18 @@ export function AdminFinanceTab({
                         </td>
                         <td className="py-2.5 px-3 whitespace-nowrap text-slate-600">
                           {row.paymentMethod} ·{' '}
-                          <span className="text-slate-400">
-                            {row.source === 'order' ? (isEn ? 'Order' : 'វិក្កយបត្រ') : isEn ? 'Manual' : 'កត់ត្រា'}
+                          <span className={row.isArchivedOrder ? 'text-[#0D4A3E] font-semibold' : 'text-slate-400'}>
+                            {row.isArchivedOrder
+                              ? isEn
+                                ? 'Saved Order'
+                                : 'Order រក្សាទុក'
+                              : row.source === 'order'
+                                ? isEn
+                                  ? 'Order'
+                                  : 'វិក្កយបត្រ'
+                                : isEn
+                                  ? 'Manual'
+                                  : 'កត់ត្រា'}
                           </span>
                         </td>
                         <td
@@ -1471,37 +1516,39 @@ export function AdminFinanceTab({
                           {isIncome ? '+' : '-'}${row.amount.toFixed(2)}
                         </td>
                         <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                          {manualEntry ? (
+                          {entryRecord ? (
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => handleEditEntry(manualEntry)}
+                                onClick={() => handleEditEntry(entryRecord)}
                                 title={isEn ? 'Edit' : 'កែប្រែ'}
                                 className="p-1.5 rounded-lg text-slate-500 hover:text-[#0D4A3E] hover:bg-[#E8F2EF]"
                               >
                                 <Pencil className="w-3.5 h-3.5" />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDuplicateEntry(manualEntry)}
-                                title={isEn ? 'Copy to new entry' : 'ចម្លងបញ្ចូលទៀត'}
-                                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
-                              >
-                                <Copy className="w-3.5 h-3.5" />
-                              </button>
+                              {!row.isArchivedOrder && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDuplicateEntry(entryRecord)}
+                                  title={isEn ? 'Copy to new entry' : 'ចម្លងបញ្ចូលទៀត'}
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                                >
+                                  <Copy className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                               {isConfirmingDel ? (
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteEntry(manualEntry.id)}
-                                  disabled={deletingId === manualEntry.id}
+                                  onClick={() => handleDeleteEntry(entryRecord.id)}
+                                  disabled={deletingId === entryRecord.id}
                                   className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold"
                                 >
-                                  {deletingId === manualEntry.id ? '...' : isEn ? 'Confirm' : 'បញ្ជាក់លុប'}
+                                  {deletingId === entryRecord.id ? '...' : isEn ? 'Confirm' : 'បញ្ជាក់លុប'}
                                 </button>
                               ) : (
                                 <button
                                   type="button"
-                                  onClick={() => setConfirmDeleteId(manualEntry.id)}
+                                  onClick={() => setConfirmDeleteId(entryRecord.id)}
                                   title={isEn ? 'Delete' : 'លុប'}
                                   className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                                 >
@@ -1553,10 +1600,11 @@ export function AdminFinanceTab({
             <div className="md:hidden divide-y divide-slate-100">
               {filteredRows.map((row) => {
                 const isIncome = row.type === 'income';
-                const manualEntry = row.source === 'manual' ? manualEntriesMap.get(row.id) : undefined;
+                const entryRecord =
+                  row.source === 'manual' || row.isArchivedOrder ? manualEntriesMap.get(row.id) : undefined;
                 const isConfirmingDel = confirmDeleteId === row.id;
                 return (
-                  <div key={`${row.source}-${row.id}`} className="p-3.5 space-y-2">
+                  <div key={`${row.source}-${row.isArchivedOrder ? 'arch-' : ''}${row.id}`} className="p-3.5 space-y-2">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-slate-900">{row.title}</p>
@@ -1575,29 +1623,41 @@ export function AdminFinanceTab({
                     </div>
 
                     <div className="flex items-center justify-between pt-1">
-                      <span className="text-[11px] text-slate-400">
-                        {row.source === 'order' ? (isEn ? 'Auto from Order' : 'ស្វ័យប្រវត្តិពី Order') : isEn ? 'Manual Entry' : 'កត់ត្រាដោយដៃ'}
+                      <span className={`text-[11px] ${row.isArchivedOrder ? 'text-[#0D4A3E] font-semibold' : 'text-slate-400'}`}>
+                        {row.isArchivedOrder
+                          ? isEn
+                            ? 'Saved from Deleted Order'
+                            : 'រក្សាទុកពី Order'
+                          : row.source === 'order'
+                            ? isEn
+                              ? 'Auto from Order'
+                              : 'ស្វ័យប្រវត្តិពី Order'
+                            : isEn
+                              ? 'Manual Entry'
+                              : 'កត់ត្រាដោយដៃ'}
                       </span>
-                      {manualEntry ? (
+                      {entryRecord ? (
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => handleEditEntry(manualEntry)}
+                            onClick={() => handleEditEntry(entryRecord)}
                             className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold"
                           >
                             {isEn ? 'Edit' : 'កែ'}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDuplicateEntry(manualEntry)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold"
-                          >
-                            {isEn ? 'Copy' : 'ចម្លង'}
-                          </button>
+                          {!row.isArchivedOrder && (
+                            <button
+                              type="button"
+                              onClick={() => handleDuplicateEntry(entryRecord)}
+                              className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold"
+                            >
+                              {isEn ? 'Copy' : 'ចម្លង'}
+                            </button>
+                          )}
                           {isConfirmingDel ? (
                             <button
                               type="button"
-                              onClick={() => handleDeleteEntry(manualEntry.id)}
+                              onClick={() => handleDeleteEntry(entryRecord.id)}
                               className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
                             >
                               {isEn ? 'Confirm' : 'លុបមែន'}
@@ -1605,7 +1665,7 @@ export function AdminFinanceTab({
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(manualEntry.id)}
+                              onClick={() => setConfirmDeleteId(entryRecord.id)}
                               className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 text-[11px] font-semibold"
                             >
                               {isEn ? 'Delete' : 'លុប'}

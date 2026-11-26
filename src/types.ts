@@ -225,6 +225,9 @@ export interface FinanceEntry {
   paymentMethod: FinancePaymentMethod;
   date: string; // YYYY-MM-DD
   note?: string;
+  entryKind?: 'manual' | 'archived_order';
+  sourceOrderId?: string;
+  orderPaid?: boolean;
   createdAt: number;
   updatedAt?: number;
 }

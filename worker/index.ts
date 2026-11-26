@@ -85,6 +85,9 @@ interface FinanceEntryRecord {
   paymentMethod: 'Cash' | 'KHQR / ABA' | 'Bank Transfer';
   date: string;
   note?: string;
+  entryKind?: 'manual' | 'archived_order';
+  sourceOrderId?: string;
+  orderPaid?: boolean;
   createdAt: number;
   updatedAt?: number;
 }
@@ -5014,14 +5017,126 @@ async function handleApiRequest(req: Request, env: Env): Promise<Response> {
     return jsonResponse({ ok: true, entries: sorted });
   }
 
+  const formatCambodiaDate = (ms: number): string => {
+    const safeMs = Number.isFinite(ms) && ms > 0 ? ms : Date.now();
+    return new Date(safeMs + 7 * 3600_000).toISOString().slice(0, 10);
+  };
+
+  const archiveOrderToFinanceWorker = (
+    orderRaw: Record<string, unknown>,
+    localDateOverride?: string
+  ): FinanceEntryRecord | null => {
+    const orderId = String(orderRaw.id || '').trim();
+    const grandTotal = Math.round(Number(orderRaw.grandTotal || 0) * 100) / 100;
+    if (!orderId || !Number.isFinite(grandTotal) || grandTotal <= 0) return null;
+
+    if (!Array.isArray(db.financeEntries)) db.financeEntries = [];
+    const cust = (orderRaw.customer || {}) as Record<string, unknown>;
+    const custName = String(cust.name || 'អតិថិជន').trim();
+    const itemsArr = Array.isArray(orderRaw.items) ? (orderRaw.items as Array<Record<string, unknown>>) : [];
+    const itemsShort = itemsArr
+      .slice(0, 3)
+      .map((it) => `${Math.max(1, Number(it.qty) || 1)}x ${String(it.name || '').trim()}`)
+      .join(', ');
+    const extraCount = Math.max(0, itemsArr.length - 3);
+    const title = `${orderId} · ${custName}${itemsShort ? ` (${itemsShort}${extraCount > 0 ? ` +${extraCount}` : ''})` : ''}`.slice(0, 140);
+    const paymentRaw = String(orderRaw.payment || '');
+    const paymentMethod: FinanceEntryRecord['paymentMethod'] =
+      paymentRaw === 'KHQR / ABA' ? 'KHQR / ABA' : 'Cash';
+    const createdAtNum = Number(orderRaw.createdAt || Date.now());
+    const dateStr =
+      localDateOverride && /^\d{4}-\d{2}-\d{2}$/.test(localDateOverride)
+        ? localDateOverride
+        : formatCambodiaDate(createdAtNum);
+    const paidFlag = Boolean(orderRaw.paymentVerified);
+    const typeText =
+      orderRaw.type === 'dinein' ? `តុ ${String(cust.tableNum || '1')}` : 'ដឹកជញ្ជូន';
+    const entryId = `FIN-ORD-${orderId}`;
+    const entry: FinanceEntryRecord = {
+      id: entryId,
+      type: 'income',
+      category: 'ការលក់ (Orders)',
+      title,
+      amount: grandTotal,
+      currencyInput: 'USD',
+      paymentMethod,
+      date: dateStr,
+      note: `${paidFlag ? 'ទូទាត់រួច' : 'រក្សាទុកពីការកម្ម៉ង់'} · ${typeText}`.slice(0, 300),
+      entryKind: 'archived_order',
+      sourceOrderId: orderId,
+      orderPaid: paidFlag,
+      createdAt: createdAtNum,
+    };
+
+    const existingIdx = db.financeEntries.findIndex(
+      (e) => e.id === entryId || (e.entryKind === 'archived_order' && e.sourceOrderId === orderId)
+    );
+    if (existingIdx >= 0) {
+      db.financeEntries[existingIdx] = entry;
+    } else {
+      db.financeEntries.unshift(entry);
+    }
+    return entry;
+  };
+
   if (path.startsWith('/api/orders/') && method === 'DELETE') {
     if (!(await requireAdmin(req, env, db))) {
       return jsonResponse({ ok: false, error: 'ទាមទារការអនុញ្ញាតពីម្ចាស់ហាង' }, 401);
     }
     const orderId = decodeURIComponent(path.slice('/api/orders/'.length));
-    db.orders = db.orders.filter((o) => o.id !== orderId);
+    const keepIncome = String(url.searchParams.get('keepIncome') ?? '1') !== '0';
+    const dateOverride = String(url.searchParams.get('date') || '').trim();
+    const existing = db.orders.find((o) => String(o.id || '') === orderId);
+    let archivedEntry: FinanceEntryRecord | null = null;
+    if (keepIncome && existing) {
+      archivedEntry = archiveOrderToFinanceWorker(existing, dateOverride);
+    }
+    db.orders = db.orders.filter((o) => String(o.id || '') !== orderId);
     await saveDb(env, db);
-    return jsonResponse({ ok: true });
+    const sorted = [...(Array.isArray(db.financeEntries) ? db.financeEntries : [])].sort(
+      (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || Number(b.createdAt || 0) - Number(a.createdAt || 0)
+    );
+    return jsonResponse({ ok: true, archivedEntry, entries: sorted });
+  }
+
+  if (path === '/api/admin/orders/clear-completed' && method === 'POST') {
+    if (!(await requireAdmin(req, env, db))) {
+      return jsonResponse({ ok: false, error: 'ទាមទារការអនុញ្ញាតពីម្ចាស់ហាង' }, 401);
+    }
+    const raw = await readJsonBody(req);
+    const keepIncome = raw.keepIncome !== false;
+    const dateOverride = typeof raw.localDate === 'string' ? raw.localDate.trim() : '';
+    let clearedCount = 0;
+    let archivedCount = 0;
+    let archivedAmount = 0;
+
+    const remaining: Record<string, unknown>[] = [];
+    for (const order of db.orders) {
+      if (String(order.status || '') === 'Completed') {
+        clearedCount += 1;
+        if (keepIncome) {
+          const archived = archiveOrderToFinanceWorker(order, dateOverride);
+          if (archived) {
+            archivedCount += 1;
+            archivedAmount += archived.amount;
+          }
+        }
+      } else {
+        remaining.push(order);
+      }
+    }
+    db.orders = remaining;
+    await saveDb(env, db);
+    const sorted = [...(Array.isArray(db.financeEntries) ? db.financeEntries : [])].sort(
+      (a, b) => String(b.date || '').localeCompare(String(a.date || '')) || Number(b.createdAt || 0) - Number(a.createdAt || 0)
+    );
+    return jsonResponse({
+      ok: true,
+      clearedCount,
+      archivedCount,
+      archivedAmount: Math.round(archivedAmount * 100) / 100,
+      entries: sorted,
+    });
   }
 
   if (path === '/api/resolve-map-link' && method === 'GET') {
