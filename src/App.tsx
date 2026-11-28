@@ -746,7 +746,7 @@ export default function App() {
       prevUnpaidAlertAtRef.current = nextUnpaidMap;
       ordersInitializedRef.current = true;
 
-      if (sorted.length > lastOrderCountRef.current && isAdminUnlocked) {
+      if (sorted.length > lastOrderCountRef.current && isAdminUnlocked && viewMode !== 'admin') {
         playAdminAlertSound();
         showToast(isEn ? '🔔 New order received!' : '🔔 មានការកម្ម៉ង់ថ្មីចូល!');
       }
@@ -763,7 +763,7 @@ export default function App() {
         });
       }
     },
-    [isAdminUnlocked, isEn, lang, tableNumberFromQR, showToast, showLiveOrderAlert]
+    [isAdminUnlocked, viewMode, isEn, lang, tableNumberFromQR, showToast, showLiveOrderAlert]
   );
 
   const fetchOrdersFromSources = useCallback(async () => {

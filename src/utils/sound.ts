@@ -113,9 +113,10 @@ export function playPaymentVerifiedSound(): void {
 }
 
 export function playAdminAlertSound(): void {
+  // Crisp, short 2-note service bell ding so speech starts cleanly right after
   playToneSequence([
-    { freq: 880, delay: 0, duration: 0.18, volume: 0.24, type: 'sine' },
-    { freq: 1320, delay: 0.14, duration: 0.3, volume: 0.26, type: 'sine' },
+    { freq: 1174.66, delay: 0, duration: 0.14, volume: 0.28, type: 'sine' },
+    { freq: 1567.98, delay: 0.12, duration: 0.24, volume: 0.3, type: 'triangle' },
   ]);
 }
 
@@ -245,8 +246,8 @@ export async function playUnpaidVoiceAlert(opts: {
       const utter = new SpeechSynthesisUtterance(message);
       const targetLang = opts.lang === 'en' ? 'en-US' : 'km-KH';
       utter.lang = targetLang;
-      utter.rate = 0.96;
-      utter.pitch = 1.02;
+      utter.rate = 0.9;
+      utter.pitch = 1.0;
       utter.volume = 1;
 
       const voices = window.speechSynthesis.getVoices?.() || [];
@@ -272,4 +273,283 @@ export async function playUnpaidVoiceAlert(opts: {
 
   return { playedAudio, spokeTts };
 }
+
+export type OrderVoiceName = 'Kore' | 'Charon' | 'Puck';
+export type OrderVoicePace = 'clear' | 'normal';
+
+export interface OrderAnnouncementInput {
+  id?: string;
+  type: 'delivery' | 'dinein';
+  items: Array<{ name: string; qty: number; options?: string }>;
+  customer?: { name?: string; tableNum?: number | string };
+}
+
+export function buildOrderAnnouncementText(order: OrderAnnouncementInput, lang: 'km' | 'en' = 'km'): string {
+  const cust = order.customer || {};
+  const itemParts = (order.items || []).slice(0, 5).map((it) => {
+    const qty = Math.max(1, Number(it.qty) || 1);
+    const name = String(it.name || '').trim() || (lang === 'en' ? 'drink' : 'ភេសជ្ជៈ');
+    return lang === 'en' ? `${qty}, ${name}` : `ចំនួន ${qty}, ${name}`;
+  });
+  const extra = Math.max(0, (order.items || []).length - 5);
+  const itemsText =
+    itemParts.length > 0
+      ? `${itemParts.join('... ')}${extra > 0 ? (lang === 'en' ? `... plus ${extra} more` : `... និង ${extra} មុខទៀត`) : ''}`
+      : lang === 'en'
+        ? 'new items'
+        : 'មុខទំនិញថ្មី';
+
+  if (order.type === 'delivery') {
+    const cname = String(cust.name || '').trim();
+    if (lang === 'en') {
+      return `New delivery order${cname ? ` for ${cname}` : ''}... ${itemsText}.`;
+    }
+    return `សូមជម្រាប! មានការកម្ម៉ង់ដឹកជញ្ជូនថ្មី...${cname ? ` ភ្ញៀវ ${cname}...` : ''} ${itemsText}។`;
+  }
+
+  const rawTable = String(cust.tableNum ?? '').trim();
+  const isNumericTable = rawTable !== '' && /^\d+$/.test(rawTable);
+  if (lang === 'en') {
+    const loc = isNumericTable ? `Table ${rawTable}` : rawTable || 'Counter';
+    return `New order... ${loc}... ${itemsText}.`;
+  }
+  const locKm = isNumericTable
+    ? `តុលេខ ${rawTable}`
+    : rawTable
+      ? `តុ ${rawTable}`
+      : 'នៅបញ្ជរ';
+  return `សូមជម្រាប! មានការកម្ម៉ង់ថ្មី... ${locKm}... ${itemsText}។`;
+}
+
+const orderTtsAudioCache = new Map<string, string>();
+let activeOrderVoiceAudio: HTMLAudioElement | null = null;
+let activeOrderBufferSource: AudioBufferSourceNode | null = null;
+let voiceQueueTail: Promise<unknown> = Promise.resolve();
+
+function stopActiveOrderAudio(): void {
+  if (activeOrderBufferSource) {
+    try {
+      activeOrderBufferSource.stop();
+      activeOrderBufferSource.disconnect();
+    } catch {
+      // ignore
+    }
+    activeOrderBufferSource = null;
+  }
+  if (activeOrderVoiceAudio) {
+    try {
+      activeOrderVoiceAudio.pause();
+      activeOrderVoiceAudio.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    activeOrderVoiceAudio = null;
+  }
+}
+
+async function playAudioDataUriAsync(dataUri: string, playbackRate = 1): Promise<boolean> {
+  if (!dataUri) return false;
+  stopActiveOrderAudio();
+
+  // Prefer Web Audio speech clarity chain (highpass + vocal presence + loudness compressor)
+  const ctx = getAudioContext();
+  if (ctx && typeof fetch !== 'undefined') {
+    try {
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+      const res = await fetch(dataUri);
+      const arrBuf = await res.arrayBuffer();
+      const audioBuf = await ctx.decodeAudioData(arrBuf);
+
+      return await new Promise<boolean>((resolve) => {
+        try {
+          const source = ctx.createBufferSource();
+          source.buffer = audioBuf;
+          source.playbackRate.value = Math.min(1.15, Math.max(0.85, playbackRate));
+
+          const highpass = ctx.createBiquadFilter();
+          highpass.type = 'highpass';
+          highpass.frequency.value = 135;
+
+          const presence = ctx.createBiquadFilter();
+          presence.type = 'peaking';
+          presence.frequency.value = 2900;
+          presence.Q.value = 1.0;
+          presence.gain.value = 4.5;
+
+          const compressor = ctx.createDynamicsCompressor();
+          compressor.threshold.value = -20;
+          compressor.knee.value = 12;
+          compressor.ratio.value = 4.5;
+          compressor.attack.value = 0.003;
+          compressor.release.value = 0.18;
+
+          const boost = ctx.createGain();
+          boost.gain.value = 1.48;
+
+          source.connect(highpass);
+          highpass.connect(presence);
+          presence.connect(compressor);
+          compressor.connect(boost);
+          boost.connect(ctx.destination);
+
+          activeOrderBufferSource = source;
+          let settled = false;
+          const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            if (activeOrderBufferSource === source) activeOrderBufferSource = null;
+            try {
+              source.disconnect();
+            } catch {
+              // ignore
+            }
+            resolve(ok);
+          };
+          source.onended = () => finish(true);
+          const safetyMs = Math.min(24000, Math.max(6000, Math.round((audioBuf.duration / source.playbackRate.value) * 1000) + 1500));
+          window.setTimeout(() => finish(true), safetyMs);
+          source.start(0);
+        } catch {
+          resolve(false);
+        }
+      });
+    } catch {
+      // Fallback seamlessly to HTMLAudioElement below
+    }
+  }
+
+  if (typeof Audio === 'undefined') return false;
+  return new Promise<boolean>((resolve) => {
+    try {
+      const audio = new Audio(dataUri);
+      audio.volume = 1;
+      audio.playbackRate = Math.min(1.15, Math.max(0.85, playbackRate));
+      activeOrderVoiceAudio = audio;
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (activeOrderVoiceAudio === audio) activeOrderVoiceAudio = null;
+        resolve(ok);
+      };
+      audio.onended = () => done(true);
+      audio.onerror = () => done(false);
+      window.setTimeout(() => done(true), 20000);
+      audio.play().catch(() => done(false));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function speakWithBrowserSynthesis(text: string, lang: 'km' | 'en', rate = 0.9): Promise<boolean> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    return Promise.resolve(false);
+  }
+  return new Promise<boolean>((resolve) => {
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = lang === 'en' ? 'en-US' : 'km-KH';
+      utter.rate = rate;
+      utter.pitch = 1.0;
+      utter.volume = 1;
+
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      if (voices.length > 0) {
+        const preferred =
+          voices.find((v) => v.lang.toLowerCase().startsWith(lang === 'en' ? 'en' : 'km')) ||
+          voices.find((v) => v.lang.toLowerCase().includes(lang === 'en' ? 'en' : 'km'));
+        if (preferred) utter.voice = preferred;
+      }
+
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        resolve(ok);
+      };
+      utter.onend = () => done(true);
+      utter.onerror = () => done(false);
+      window.setTimeout(() => done(true), 12000);
+      window.speechSynthesis.speak(utter);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+export function announceNewOrderVoice(opts: {
+  order: OrderAnnouncementInput;
+  lang?: 'km' | 'en';
+  adminToken?: string | null;
+  playChime?: boolean;
+  customText?: string;
+  voiceName?: OrderVoiceName;
+  clarityMode?: OrderVoicePace;
+}): Promise<{ spokenVia: 'gemini_tts' | 'speech_synthesis' | 'chime_only'; text: string }> {
+  const lang = opts.lang === 'en' ? 'en' : 'km';
+  const voiceName: OrderVoiceName = opts.voiceName || 'Kore';
+  const clarityMode: OrderVoicePace = opts.clarityMode === 'normal' ? 'normal' : 'clear';
+  const text = (opts.customText || '').trim() || buildOrderAnnouncementText(opts.order, lang);
+
+  unlockAudio();
+  if (opts.playChime !== false) {
+    playAdminAlertSound();
+  }
+
+  const runTask = async (): Promise<{ spokenVia: 'gemini_tts' | 'speech_synthesis' | 'chime_only'; text: string }> => {
+    // Brief gap so service bell finishes cleanly before spoken words begin
+    await new Promise((r) => window.setTimeout(r, opts.playChime === false ? 30 : 420));
+
+    const cacheKey = `${lang}:${voiceName}:${clarityMode}:${text}`;
+    let dataUri = orderTtsAudioCache.get(cacheKey) || '';
+
+    if (!dataUri && opts.adminToken) {
+      try {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 9500) : null;
+        const res = await fetch('/api/admin/ai/order-tts', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${opts.adminToken}`,
+          },
+          body: JSON.stringify({ text, lang, voiceName, clarityMode }),
+          signal: ctrl?.signal,
+        });
+        if (timer) window.clearTimeout(timer);
+        if (res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; audioDataUri?: string };
+          if (data?.ok && data.audioDataUri && data.audioDataUri.startsWith('data:audio/')) {
+            dataUri = data.audioDataUri;
+            if (orderTtsAudioCache.size >= 40) {
+              const oldest = orderTtsAudioCache.keys().next().value;
+              if (oldest) orderTtsAudioCache.delete(oldest);
+            }
+            orderTtsAudioCache.set(cacheKey, dataUri);
+          }
+        }
+      } catch {
+        // fallback cleanly to browser speech synthesis
+      }
+    }
+
+    if (dataUri) {
+      const playbackRate = clarityMode === 'clear' ? 0.94 : 1.0;
+      const played = await playAudioDataUriAsync(dataUri, playbackRate);
+      if (played) return { spokenVia: 'gemini_tts', text };
+    }
+
+    const spoke = await speakWithBrowserSynthesis(text, lang, clarityMode === 'clear' ? 0.88 : 0.98);
+    return { spokenVia: spoke ? 'speech_synthesis' : 'chime_only', text };
+  };
+
+  const chained = voiceQueueTail.then(runTask, runTask);
+  voiceQueueTail = chained.catch(() => {});
+  return chained;
+}
+
 

@@ -99,11 +99,15 @@ import {
 } from '../utils/khqr';
 import { printReceiptDocument, saveOrShareReceiptPng } from '../utils/receiptPrint';
 import {
+  announceNewOrderVoice,
+  buildOrderAnnouncementText,
   playAdminAlertSound,
   playOrderConfirmedSound,
   playUnpaidVoiceAlert,
   stopUnpaidVoiceAlert,
   unlockAudio,
+  type OrderVoiceName,
+  type OrderVoicePace,
 } from '../utils/sound';
 import { exportSalesWorkbookXlsx } from '../utils/excelExport';
 
@@ -348,6 +352,33 @@ export function AdminDashboard({
   const [orderFilter, setOrderFilter] = useState<'All' | 'Unpaid' | OrderStatus>('All');
   const [orderSearch, setOrderSearch] = useState('');
   const [soundPrimed, setSoundPrimed] = useState(false);
+  const [voiceOrdersEnabled, setVoiceOrdersEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('cafe_admin_voice_orders_v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [orderVoiceName, setOrderVoiceName] = useState<OrderVoiceName>(() => {
+    try {
+      const saved = localStorage.getItem('cafe_admin_voice_name_v1');
+      return saved === 'Charon' || saved === 'Puck' ? saved : 'Kore';
+    } catch {
+      return 'Kore';
+    }
+  });
+  const [orderVoicePace, setOrderVoicePace] = useState<OrderVoicePace>(() => {
+    try {
+      const saved = localStorage.getItem('cafe_admin_voice_pace_v1');
+      return saved === 'normal' ? 'normal' : 'clear';
+    } catch {
+      return 'clear';
+    }
+  });
+  const [showCounterOpsDrawer, setShowCounterOpsDrawer] = useState(false);
+  const [speakingOrderId, setSpeakingOrderId] = useState<string | null>(null);
+  const seenOrderIdsRef = useRef<Set<string> | null>(null);
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [confirmClearCompleted, setConfirmClearCompleted] = useState(false);
   const [showChecklist, setShowChecklist] = useState(false);
@@ -514,6 +545,99 @@ export function AdminDashboard({
     isEn,
     onToast,
   ]);
+
+  // Announce genuinely new incoming orders aloud with drink names & table number
+  useEffect(() => {
+    if (seenOrderIdsRef.current === null) {
+      seenOrderIdsRef.current = new Set(orders.map((o) => o.id));
+      return;
+    }
+    const seen = seenOrderIdsRef.current;
+    const newlyArrived = orders.filter((o) => !seen.has(o.id));
+    for (const o of orders) seen.add(o.id);
+    if (newlyArrived.length === 0) return;
+
+    if (voiceOrdersEnabled) {
+      newlyArrived.slice(0, 3).forEach((ord) => {
+        const spokenSummary = buildOrderAnnouncementText(ord, lang);
+        onToast(`🔊 ${spokenSummary}`);
+        announceNewOrderVoice({
+          order: ord,
+          lang,
+          adminToken,
+          playChime: true,
+          customText: spokenSummary,
+          voiceName: orderVoiceName,
+          clarityMode: orderVoicePace,
+        }).catch(() => {});
+      });
+    }
+  }, [orders, voiceOrdersEnabled, orderVoiceName, orderVoicePace, lang, adminToken, onToast]);
+
+  const handleSpeakOrder = async (ord: Order) => {
+    if (speakingOrderId === ord.id) return;
+    setSpeakingOrderId(ord.id);
+    setSoundPrimed(true);
+    try {
+      const summary = buildOrderAnnouncementText(ord, lang);
+      onToast(`🔊 ${summary}`);
+      await announceNewOrderVoice({
+        order: ord,
+        lang,
+        adminToken,
+        playChime: true,
+        customText: summary,
+        voiceName: orderVoiceName,
+        clarityMode: orderVoicePace,
+      });
+    } finally {
+      setSpeakingOrderId(null);
+    }
+  };
+
+  const handleSelectVoiceName = (nextVoice: OrderVoiceName) => {
+    setOrderVoiceName(nextVoice);
+    try {
+      localStorage.setItem('cafe_admin_voice_name_v1', nextVoice);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSelectVoicePace = (nextPace: OrderVoicePace) => {
+    setOrderVoicePace(nextPace);
+    try {
+      localStorage.setItem('cafe_admin_voice_pace_v1', nextPace);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleTestOrderVoice = (voiceOverride?: OrderVoiceName, paceOverride?: OrderVoicePace) => {
+    unlockAudio();
+    setSoundPrimed(true);
+    const v = voiceOverride || orderVoiceName;
+    const p = paceOverride || orderVoicePace;
+    const sampleOrder = {
+      type: 'dinein' as const,
+      items: [
+        { name: isEn ? 'Iced Latte' : 'កាហ្វេទឹកដោះគោទឹកកក', qty: 2 },
+        { name: isEn ? 'Matcha Cream' : 'ម៉ាត់ឆា គ្រីម', qty: 1 },
+      ],
+      customer: { tableNum: 5 },
+    };
+    const msg = buildOrderAnnouncementText(sampleOrder, lang);
+    onToast(`🔊 ${msg}`);
+    announceNewOrderVoice({
+      order: sampleOrder,
+      lang,
+      adminToken,
+      playChime: true,
+      customText: msg,
+      voiceName: v,
+      clarityMode: p,
+    }).catch(() => {});
+  };
 
   const sampleDynamicKhqr = useMemo(
     () =>
@@ -717,6 +841,8 @@ export function AdminDashboard({
     .filter((o) => o.payment !== 'Cash')
     .reduce((s, o) => s + Number(o.grandTotal || 0), 0);
   const pendingCount = orders.filter((o) => o.status === 'Pending').length;
+  const brewingCount = orders.filter((o) => o.status === 'Brewing').length;
+  const readyCount = orders.filter((o) => o.status === 'Ready').length;
   const activeDeliveryCount = orders.filter((o) => o.type === 'delivery' && o.status !== 'Completed').length;
   const viewingReceiptOrder = useMemo(
     () => (viewingReceiptOrderId ? orders.find((o) => o.id === viewingReceiptOrderId) || null : null),
@@ -2063,13 +2189,25 @@ export function AdminDashboard({
 
   const toggleSoundAlert = () => {
     unlockAudio();
-    playOrderConfirmedSound();
+    const nextEnabled = soundPrimed ? !voiceOrdersEnabled : true;
+    setVoiceOrdersEnabled(nextEnabled);
     setSoundPrimed(true);
-    onToast(
-      isEn
-        ? '🔊 Counter audio alerts active!'
-        : '🔊 សំលេងដាស់តឿននៅហាងបានបើកដំណើរការហើយ!'
-    );
+    try {
+      localStorage.setItem('cafe_admin_voice_orders_v1', nextEnabled ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+
+    if (nextEnabled) {
+      handleTestOrderVoice();
+      onToast(
+        isEn
+          ? '🔊 Live Voice Order Alerts ON (announces drinks & table #)'
+          : '🔊 បើកសំឡេងប្រកាសការកម្ម៉ង់ថ្មីហើយ (ប្រាប់ឈ្មោះភេសជ្ជៈ និងលេខតុ)'
+      );
+    } else {
+      onToast(isEn ? '🔇 Voice Order Alerts muted' : '🔇 បានបិទសំឡេងប្រកាសការកម្ម៉ង់បណ្តោះអាសន្ន');
+    }
   };
 
   const renderOrderCard = (o: Order, compact = false) => {
@@ -2087,45 +2225,64 @@ export function AdminDashboard({
             ? 'bg-emerald-500'
             : 'bg-slate-300';
 
+    const locationTitle =
+      o.type === 'dinein'
+        ? cust.tableNum && Number.isFinite(Number(cust.tableNum))
+          ? `${isEn ? 'Table' : 'តុលេខ'} ${cust.tableNum}`
+          : cust.tableNum || (isEn ? 'Counter' : 'បញ្ជរ')
+        : `${isEn ? 'Delivery' : 'ដឹកជញ្ជូន'}${cust.distanceKm ? ` · ${cust.distanceKm} km` : ''}`;
+
+    const totalCupsCount = (o.items || []).reduce((acc, it) => acc + Math.max(1, Number(it.qty) || 1), 0);
+    const prevStepStatus: OrderStatus | null =
+      o.status === 'Brewing'
+        ? 'Pending'
+        : o.status === 'Ready'
+          ? 'Brewing'
+          : o.status === 'Completed'
+            ? 'Ready'
+            : null;
+
     return (
       <div
         key={o.id}
-        className="min-w-0 bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs flex flex-col"
+        className="min-w-0 bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs flex flex-col"
       >
-        <div className={`h-1 w-full ${stripeClass}`} />
-        <div className={compact ? 'p-3 space-y-2.5 flex-1 flex flex-col' : 'p-3.5 space-y-2.5 flex-1 flex flex-col'}>
-          {/* Header Row */}
-          <div className="flex items-start justify-between gap-2">
+        <div className={`h-1.5 w-full ${stripeClass}`} />
+        <div className={compact ? 'p-3.5 sm:p-4 space-y-3 flex-1 flex flex-col' : 'p-4 sm:p-4.5 space-y-3.5 flex-1 flex flex-col'}>
+          {/* High-Visibility Header: Table / Location Hero + Price & Payment Status */}
+          <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="font-bold font-mono-num text-sm text-[#0D4A3E]">{o.id}</span>
-                <span className="text-[11px] font-semibold text-slate-600">
-                  ·{' '}
-                  {o.type === 'dinein'
-                    ? cust.tableNum && Number.isFinite(Number(cust.tableNum))
-                      ? `${isEn ? 'Table' : 'តុលេខ'} ${cust.tableNum}`
-                      : cust.tableNum || (isEn ? 'Counter' : 'បញ្ជរ')
-                    : `${isEn ? 'Delivery' : 'ដឹក'} ${cust.distanceKm || '0'} km`}
+              <div className="flex items-baseline flex-wrap gap-2">
+                <span className="text-lg sm:text-xl font-extrabold text-[#0D4A3E] tracking-tight leading-tight">
+                  {locationTitle}
+                </span>
+                <span className="text-xs font-semibold text-slate-500 font-mono-num tabular-nums">
+                  · {totalCupsCount} {isEn ? (totalCupsCount === 1 ? 'item' : 'items') : 'មុខ'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                {o.timestamp} · {cust.name}
-                {cust.phone ? ` (${cust.phone})` : ''} · {o.payment}
+              <p className="text-xs text-slate-500 mt-1 truncate font-medium">
+                <span className="font-mono-num tabular-nums text-slate-700 font-semibold">{o.id}</span>
+                {' · '}
+                <span className="font-mono-num tabular-nums">{o.timestamp}</span>
+                {cust.name && cust.name !== '-' ? ` · ${cust.name}` : ''}
+                {cust.phone ? ` (${cust.phone})` : ''}
+                {' · '}
+                <span>{o.payment}</span>
               </p>
             </div>
             <div className="text-right shrink-0">
-              <p className="font-bold font-mono-num tabular-nums text-base text-slate-900 leading-tight">
+              <p className="font-extrabold font-mono-num tabular-nums text-lg sm:text-xl text-slate-900 leading-tight">
                 ${Number(o.grandTotal || 0).toFixed(2)}
               </p>
               <span
-                className={`inline-flex items-center gap-1 text-[10px] font-bold mt-0.5 ${
+                className={`inline-flex items-center justify-end gap-1 text-xs font-bold mt-1 ${
                   o.paymentVerified ? 'text-emerald-700' : 'text-rose-600'
                 }`}
               >
                 {o.paymentVerified ? (
-                  <ShieldCheck className="w-3 h-3 shrink-0" />
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 ) : (
-                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span>
                   {o.paymentVerified
@@ -2134,7 +2291,7 @@ export function AdminDashboard({
                         ? 'Cash Paid'
                         : 'បង់សាច់ប្រាក់រួច'
                       : isEn
-                        ? 'Verified'
+                        ? 'Paid'
                         : 'បង់ប្រាក់រួច'
                     : isEn
                       ? 'Unpaid'
@@ -2144,45 +2301,53 @@ export function AdminDashboard({
             </div>
           </div>
 
-          {/* Compact payment / slip metadata */}
+          {/* Payment slip / reference bar */}
           {(o.paymentRef || o.paymentSlipImg || (Boolean(o.unpaidAlertCount) && !o.paymentVerified)) && (
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               {o.paymentRef && (
-                <span className="font-mono-num text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded">
+                <span className="font-mono-num text-slate-600">
                   Ref: {o.paymentRef}
                 </span>
               )}
               {Boolean(o.unpaidAlertCount) && !o.paymentVerified && (
-                <span className="font-bold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded inline-flex items-center gap-1">
-                  <Volume2 className="w-2.5 h-2.5" />
-                  <span>{isEn ? `Alerted ${o.unpaidAlertCount}x` : `ហៅ ${o.unpaidAlertCount}x`}</span>
+                <span className="font-bold text-amber-800 inline-flex items-center gap-1">
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>{isEn ? `Alerted ${o.unpaidAlertCount}x` : `ហៅ ${o.unpaidAlertCount} ដង`}</span>
                 </span>
               )}
               {o.paymentSlipImg && (
                 <button
                   type="button"
                   onClick={() => setPreviewSlipUrl(o.paymentSlipImg || null)}
-                  className="inline-flex items-center gap-1 font-bold text-[#0D4A3E] bg-[#E8F2EF] hover:bg-[#d5ebe4] px-2 py-0.5 rounded transition-colors"
+                  className="inline-flex items-center gap-1.5 font-bold text-[#0D4A3E] bg-[#E8F2EF] hover:bg-[#d5ebe4] px-3 py-1.5 rounded-lg transition-colors min-h-[36px]"
                 >
-                  <ImageIcon className="w-3 h-3 shrink-0" />
+                  <ImageIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{isEn ? 'View Slip' : 'មើល Slip'}</span>
                 </button>
               )}
             </div>
           )}
 
-          {/* Hairline Receipt Items Table */}
-          <div className="border-t border-b border-slate-100 divide-y divide-slate-100 text-xs">
+          {/* Crystal-Clear Barista Prep List (Large Qty, Drink Name & Sugar/Ice Options) */}
+          <div className="border-t border-b border-slate-200/80 divide-y divide-slate-100">
             {o.items.map((i, idx) => (
-              <div key={idx} className="py-1.5 flex items-baseline justify-between gap-2">
-                <span className="text-slate-800 min-w-0">
-                  <strong className="font-mono-num tabular-nums text-[#0D4A3E]">{i.qty}×</strong>{' '}
-                  <span className="font-semibold">{i.name}</span>
-                  {i.options && (
-                    <span className="text-[11px] text-slate-500 ml-1">({i.options})</span>
-                  )}
-                </span>
-                <span className="font-mono-num tabular-nums text-[11px] text-slate-500 shrink-0">
+              <div key={idx} className="py-2.5 flex items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span className="font-mono-num tabular-nums text-base sm:text-lg font-extrabold text-[#0D4A3E] leading-snug shrink-0 min-w-[2ch]">
+                    {i.qty}×
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-sm sm:text-[15px] font-bold text-slate-900 leading-snug break-words">
+                      {i.name}
+                    </p>
+                    {i.options && (
+                      <p className="mt-1 text-xs font-semibold text-amber-950 bg-amber-50 border border-amber-200/80 rounded-md px-2 py-0.5 inline-block leading-snug">
+                        {i.options}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <span className="font-mono-num tabular-nums text-xs font-semibold text-slate-500 shrink-0 pt-0.5">
                   ${(Number(i.unitPrice || 0) * Number(i.qty || 1)).toFixed(2)}
                 </span>
               </div>
@@ -2190,13 +2355,13 @@ export function AdminDashboard({
           </div>
 
           {cust.addressNote && (
-            <p className="text-[11px] text-amber-900 bg-amber-50/70 border-l-2 border-amber-400 px-2.5 py-1">
+            <p className="text-xs font-medium text-amber-950 bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">
               {cust.addressNote}
             </p>
           )}
 
           {o.type === 'delivery' && (
-            <div className="bg-slate-50 border border-slate-200/80 rounded-lg p-2.5 text-[11px] space-y-2">
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-xs space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate font-semibold text-slate-700">
                   {cust.addressName || (isEn ? 'Pinned Map Location' : 'ទីតាំងលើផែនទី')}
@@ -2213,7 +2378,7 @@ export function AdminDashboard({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-1.5 items-center">
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
                 <input
                   type="text"
                   value={dDraft.name}
@@ -2224,7 +2389,7 @@ export function AdminDashboard({
                     }))
                   }
                   placeholder={isEn ? 'Driver name' : 'ឈ្មោះអ្នកដឹក'}
-                  className="bg-white border border-slate-200 rounded-md px-2 py-1 text-[11px] outline-none focus:border-[#0D4A3E]"
+                  className="bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#0D4A3E]"
                 />
                 <input
                   type="tel"
@@ -2236,24 +2401,24 @@ export function AdminDashboard({
                     }))
                   }
                   placeholder={isEn ? 'Driver phone' : 'លេខអ្នកដឹក'}
-                  className="bg-white border border-slate-200 rounded-md px-2 py-1 text-[11px] font-mono-num outline-none focus:border-[#0D4A3E]"
+                  className="bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-mono-num outline-none focus:border-[#0D4A3E]"
                 />
                 <button
                   type="button"
                   onClick={() => handleSaveDriverAssignment(o)}
-                  className="bg-[#0D4A3E] text-white px-2.5 py-1 rounded-md text-[11px] font-bold shrink-0"
+                  className="bg-[#0D4A3E] text-white px-3.5 py-2 rounded-lg text-xs font-bold shrink-0 min-h-[38px]"
                 >
                   {isEn ? 'Assign' : 'កំណត់'}
                 </button>
               </div>
 
-              <div className="flex gap-1.5">
+              <div className="flex gap-2">
                 <button
                   type="button"
                   onClick={() => onOpenDriverConsole(o.id)}
-                  className="flex-1 bg-amber-400 hover:bg-amber-500 text-slate-900 font-bold py-1.5 rounded-md text-[11px] inline-flex items-center justify-center gap-1"
+                  className="flex-1 bg-amber-400 hover:bg-amber-500 text-slate-900 font-bold py-2 rounded-lg text-xs inline-flex items-center justify-center gap-1.5 min-h-[40px]"
                 >
-                  <Truck className="w-3.5 h-3.5" />
+                  <Truck className="w-4 h-4" />
                   <span>{isEn ? 'Live GPS Driver' : 'អ្នកដឹក (Live GPS)'}</span>
                 </button>
                 <button
@@ -2264,7 +2429,7 @@ export function AdminDashboard({
                       isEn ? 'Copied delivery driver link!' : 'Copy Link អ្នកដឹកជញ្ជូនរួចរាល់!'
                     );
                   }}
-                  className="bg-white border border-slate-200 hover:bg-slate-100 px-2.5 py-1.5 rounded-md text-[11px] font-bold text-slate-700"
+                  className="bg-white border border-slate-200 hover:bg-slate-100 px-3 py-2 rounded-lg text-xs font-bold text-slate-700 min-h-[40px]"
                 >
                   Copy
                 </button>
@@ -2273,17 +2438,17 @@ export function AdminDashboard({
           )}
 
           {o.feedback && (
-            <div className="border-t border-slate-100 pt-2 text-[11px] space-y-1">
+            <div className="border-t border-slate-100 pt-2 text-xs space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-slate-700 flex items-center gap-1">
-                  <MessageSquare className="w-3 h-3 text-amber-500" />
+                  <MessageSquare className="w-3.5 h-3.5 text-amber-500" />
                   <span>{isEn ? 'Rating' : 'មតិភ្ញៀវ'}</span>
                 </span>
                 <div className="flex items-center gap-0.5">
                   {[1, 2, 3, 4, 5].map((s) => (
                     <Star
                       key={s}
-                      className={`w-3 h-3 ${
+                      className={`w-3.5 h-3.5 ${
                         s <= o.feedback!.rating ? 'fill-amber-400 text-amber-500' : 'text-slate-300'
                       }`}
                     />
@@ -2296,9 +2461,10 @@ export function AdminDashboard({
             </div>
           )}
 
-          {/* Action Footer */}
-          <div className="mt-auto pt-2 border-t border-slate-100 space-y-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+          {/* Touch-First One-Hand Staff Action Zone */}
+          <div className="mt-auto pt-2 space-y-2.5">
+            {/* Primary Workflow Step Button (>= 48px height for fast counter tapping) */}
+            <div className="flex items-stretch gap-2">
               {o.status === 'Pending' && (
                 <button
                   type="button"
@@ -2306,10 +2472,10 @@ export function AdminDashboard({
                     unlockAudio();
                     onUpdateOrderStatus(o.id, 'Brewing');
                   }}
-                  className="bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                  className="flex-1 min-h-[48px] bg-[#0D4A3E] hover:bg-[#09352C] active:scale-[0.99] text-white text-sm font-bold px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
                 >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Accept' : 'ទទួលឆុង'}</span>
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Accept & Brew' : 'ទទួលឆុងឥឡូវ'}</span>
                 </button>
               )}
               {o.status === 'Brewing' && (
@@ -2319,10 +2485,10 @@ export function AdminDashboard({
                     unlockAudio();
                     onUpdateOrderStatus(o.id, 'Ready');
                   }}
-                  className="bg-amber-400 hover:bg-amber-500 text-slate-900 text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                  className="flex-1 min-h-[48px] bg-amber-400 hover:bg-amber-500 active:scale-[0.99] text-slate-900 text-sm font-bold px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
                 >
-                  <Truck className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Mark Ready' : 'រួចរាល់ / ដឹក'}</span>
+                  <Coffee className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Mark Ready' : 'ឆុងរួចរាល់'}</span>
                 </button>
               )}
               {o.status === 'Ready' && (
@@ -2332,78 +2498,112 @@ export function AdminDashboard({
                     unlockAudio();
                     onUpdateOrderStatus(o.id, 'Completed');
                   }}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                  className="flex-1 min-h-[48px] bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-sm font-bold px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Complete' : 'បញ្ចប់'}</span>
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Hand Over & Done' : 'ប្រគល់រួច · បញ្ចប់'}</span>
                 </button>
               )}
-              <select
-                value={o.status}
-                onChange={(e) => {
-                  unlockAudio();
-                  onUpdateOrderStatus(o.id, e.target.value as OrderStatus);
-                }}
-                className="text-[11px] font-bold border border-slate-200 rounded-lg px-2 py-1.5 bg-white text-slate-700 outline-none"
-              >
-                <option value="Pending">{getOrderStatusText('Pending', lang)}</option>
-                <option value="Brewing">{getOrderStatusText('Brewing', lang)}</option>
-                <option value="Ready">{getOrderStatusText('Ready', lang)}</option>
-                <option value="Completed">{getOrderStatusText('Completed', lang)}</option>
-              </select>
-
-              {!o.paymentVerified && (
-                <>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      unlockAudio();
-                      await onMarkOrderPaid(o.id);
-                    }}
-                    className="bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-800 text-[11px] font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <DollarSign className="w-3 h-3" />
-                    <span>{isEn ? 'Paid' : 'ទទួលលុយ'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={alertingOrderId === o.id}
-                    onClick={async () => {
-                      setAlertingOrderId(o.id);
-                      try {
-                        playUnpaidVoiceAlert({
-                          audioDataUri: shopSettings.unpaidVoiceAlertAudio,
-                          text: shopSettings.unpaidVoiceAlertText,
-                          lang,
-                          tableNum: cust.tableNum,
-                          amountUsd: o.grandTotal,
-                          customerName: cust.name,
-                        });
-                        await onSendUnpaidVoiceAlert(o);
-                      } finally {
-                        setAlertingOrderId(null);
-                      }
-                    }}
-                    className="bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
-                  >
-                    <Volume2 className="w-3 h-3" />
-                    <span>
-                      {alertingOrderId === o.id ? '...' : isEn ? 'Voice Alert' : 'ហៅសំលេង'}
-                    </span>
-                  </button>
-                </>
+              {o.status === 'Completed' && (
+                <div className="flex-1 min-h-[44px] bg-slate-100 text-slate-600 text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>{isEn ? 'Completed' : 'បានបញ្ចប់រួចរាល់'}</span>
+                </div>
+              )}
+              {prevStepStatus && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    unlockAudio();
+                    onUpdateOrderStatus(o.id, prevStepStatus);
+                  }}
+                  title={isEn ? 'Step back one status' : 'ត្រឡប់ជំហានមុន'}
+                  aria-label={isEn ? 'Step back one status' : 'ត្រឡប់ជំហានមុន'}
+                  className="min-h-[48px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">{isEn ? 'Back' : 'ថយ'}</span>
+                </button>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <div className="flex flex-wrap items-center gap-1">
+            {/* Prominent Cashier Payment Row when Unpaid */}
+            {!o.paymentVerified && (
+              <div className="flex items-stretch gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    unlockAudio();
+                    await onMarkOrderPaid(o.id);
+                  }}
+                  className="flex-1 min-h-[44px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs sm:text-sm font-bold px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <DollarSign className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isEn
+                      ? `Mark Paid ($${Number(o.grandTotal || 0).toFixed(2)})`
+                      : `ទទួលប្រាក់រួច ($${Number(o.grandTotal || 0).toFixed(2)})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={alertingOrderId === o.id}
+                  onClick={async () => {
+                    setAlertingOrderId(o.id);
+                    try {
+                      playUnpaidVoiceAlert({
+                        audioDataUri: shopSettings.unpaidVoiceAlertAudio,
+                        text: shopSettings.unpaidVoiceAlertText,
+                        lang,
+                        tableNum: cust.tableNum,
+                        amountUsd: o.grandTotal,
+                        customerName: cust.name,
+                      });
+                      await onSendUnpaidVoiceAlert(o);
+                    } finally {
+                      setAlertingOrderId(null);
+                    }
+                  }}
+                  className="min-h-[44px] bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Volume2 className="w-4 h-4 shrink-0" />
+                  <span>{alertingOrderId === o.id ? '...' : isEn ? 'Remind Pay' : 'ហៅគិតលុយ'}</span>
+                </button>
+              </div>
+            )}
+
+            {/* Touch-Friendly Secondary Row (Speak, Receipt, Print, TG, Safe Delete) */}
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleSpeakOrder(o)}
+                  disabled={speakingOrderId === o.id}
+                  className="min-h-[40px] text-xs bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] border border-[#0D4A3E]/20 px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  title={isEn ? 'Announce table & drinks aloud' : 'ហៅលេខតុ និងឈ្មោះភេសជ្ជៈជាសំឡេង'}
+                >
+                  {speakingOrderId === o.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{isEn ? 'Speak' : 'ហៅសំឡេង'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => openOrderReceiptModal(o)}
-                  className="text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded-md font-semibold inline-flex items-center gap-1"
+                  className="min-h-[40px] text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  <ReceiptText className="w-3 h-3" />
+                  <ReceiptText className="w-3.5 h-3.5 shrink-0" />
                   <span>{isEn ? 'Receipt' : 'វិក្កយបត្រ'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => printOrderReceipt(o)}
+                  className="min-h-[40px] text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                  <span>Print</span>
                 </button>
                 {onSendOrderToTelegram && (
                   <button
@@ -2411,30 +2611,22 @@ export function AdminDashboard({
                     disabled={sendingTgOrderId === o.id}
                     onClick={() => handleResendOrderToTelegram(o.id)}
                     title={isEn ? 'Send receipt to Shop Telegram' : 'ផ្ញើវិក្កយបត្រទៅ Telegram ហាង'}
-                    className="text-[11px] bg-sky-50 hover:bg-sky-100 disabled:opacity-60 text-sky-700 px-2 py-1 rounded-md font-semibold inline-flex items-center gap-1"
+                    className="min-h-[40px] text-xs bg-sky-50 hover:bg-sky-100 disabled:opacity-60 text-sky-700 px-2.5 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                   >
                     {sendingTgOrderId === o.id ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <Send className="w-3 h-3" />
+                      <Send className="w-3.5 h-3.5" />
                     )}
                     <span>TG</span>
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => printOrderReceipt(o)}
-                  className="text-[11px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-2 py-1 rounded-md font-semibold inline-flex items-center gap-1"
-                >
-                  <Printer className="w-3 h-3" />
-                  <span>Print</span>
-                </button>
                 {cust.tg && (
                   <a
                     href={`https://t.me/${encodeURIComponent(cust.tg.replace('@', ''))}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-[11px] text-sky-600 font-semibold hover:underline px-1"
+                    className="text-xs text-sky-600 font-semibold hover:underline px-1.5"
                   >
                     @TG
                   </a>
@@ -2443,14 +2635,14 @@ export function AdminDashboard({
 
               {confirmDeleteOrderId === o.id ? (
                 Number(o.grandTotal || 0) > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+                  <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
                     <button
                       type="button"
                       onClick={async () => {
                         setConfirmDeleteOrderId(null);
                         await onDeleteOrder(o.id, { keepIncome: true });
                       }}
-                      className="text-[10px] bg-[#0D4A3E] hover:bg-[#09352C] text-white px-2 py-1 rounded font-bold inline-flex items-center gap-1"
+                      className="min-h-[34px] text-[11px] bg-[#0D4A3E] hover:bg-[#09352C] text-white px-2.5 py-1 rounded-lg font-bold inline-flex items-center gap-1"
                     >
                       <Wallet className="w-3 h-3" />
                       <span>{isEn ? 'Keep Income & Del' : 'រក្សាចំណូល & លុប'}</span>
@@ -2461,7 +2653,7 @@ export function AdminDashboard({
                         setConfirmDeleteOrderId(null);
                         await onDeleteOrder(o.id, { keepIncome: false });
                       }}
-                      className="text-[10px] bg-red-600 hover:bg-red-700 text-white px-2 py-1 rounded font-bold"
+                      className="min-h-[34px] text-[11px] bg-red-600 hover:bg-red-700 text-white px-2.5 py-1 rounded-lg font-bold"
                     >
                       {isEn ? 'Del All' : 'លុបទាំងអស់'}
                     </button>
@@ -2469,9 +2661,9 @@ export function AdminDashboard({
                       type="button"
                       onClick={() => setConfirmDeleteOrderId(null)}
                       aria-label={isEn ? 'Cancel' : 'បោះបង់'}
-                      className="p-0.5 text-slate-500 hover:text-slate-800"
+                      className="p-1.5 text-slate-500 hover:text-slate-800"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 ) : (
@@ -2481,9 +2673,9 @@ export function AdminDashboard({
                       setConfirmDeleteOrderId(null);
                       await onDeleteOrder(o.id, { keepIncome: false });
                     }}
-                    className="text-[11px] px-2 py-1 rounded-md font-bold inline-flex items-center gap-1 bg-red-600 text-white"
+                    className="min-h-[40px] text-xs px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1 bg-red-600 text-white"
                   >
-                    <Trash2 className="w-3 h-3" />
+                    <Trash2 className="w-3.5 h-3.5" />
                     <span>{isEn ? 'Confirm?' : 'ច្បាស់ទេ?'}</span>
                   </button>
                 )
@@ -2491,10 +2683,10 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteOrderId(o.id)}
-                  className="text-[11px] p-1.5 rounded-md font-bold text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                  className="min-h-[40px] min-w-[40px] p-2 rounded-xl font-bold text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors inline-flex items-center justify-center shrink-0"
                   title={isEn ? 'Delete order' : 'លុបការកម្ម៉ង់'}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-4 h-4" />
                 </button>
               )}
             </div>
@@ -2627,14 +2819,35 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={toggleSoundAlert}
-              className={`px-2.5 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors ${
-                soundPrimed
+              className={`px-2.5 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                soundPrimed && voiceOrdersEnabled
                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                  : 'bg-amber-400 text-slate-900 hover:bg-amber-300'
+                  : !voiceOrdersEnabled
+                    ? 'bg-white/10 text-slate-300 border border-white/15'
+                    : 'bg-amber-400 text-slate-900 hover:bg-amber-300'
               }`}
+              title={isEn ? 'Toggle & test voice order announcements' : 'បើក/បិទ សំឡេងប្រកាសការកម្ម៉ង់'}
             >
-              {soundPrimed ? <BellRing className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              <span className="truncate">{soundPrimed ? (isEn ? 'Audio On' : 'សំលេងបើក') : isEn ? 'Audio' : 'បើកសំលេង'}</span>
+              {!voiceOrdersEnabled ? (
+                <VolumeX className="w-3.5 h-3.5 shrink-0" />
+              ) : soundPrimed ? (
+                <BellRing className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="truncate">
+                {!voiceOrdersEnabled
+                  ? isEn
+                    ? 'Voice Off'
+                    : 'បិទសំលេង'
+                  : soundPrimed
+                    ? isEn
+                      ? 'Voice On'
+                      : 'ហៅតុបើក'
+                    : isEn
+                      ? 'Voice'
+                      : 'សំលេងតុ'}
+              </span>
             </button>
             {onChangeLang && (
               <button
@@ -2691,12 +2904,22 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={toggleSoundAlert}
-              className={`lg:hidden px-2 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 ${
-                soundPrimed ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-400 text-slate-900'
+              className={`lg:hidden px-2 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                soundPrimed && voiceOrdersEnabled
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : !voiceOrdersEnabled
+                    ? 'bg-slate-100 text-slate-500 border border-slate-200'
+                    : 'bg-amber-400 text-slate-900'
               }`}
-              aria-label={isEn ? 'Audio' : 'សំលេង'}
+              aria-label={isEn ? 'Voice Alerts' : 'សំលេងប្រកាសតុ'}
             >
-              {soundPrimed ? <BellRing className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              {!voiceOrdersEnabled ? (
+                <VolumeX className="w-3.5 h-3.5" />
+              ) : soundPrimed ? (
+                <BellRing className="w-3.5 h-3.5" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5" />
+              )}
             </button>
             {onChangeLang && (
               <button
@@ -2933,184 +3156,435 @@ export function AdminDashboard({
           transition={{ duration: 0.2 }}
           className="space-y-4"
         >
-          {/* Unified Compact Operations Strip (Driver Dispatch + Unpaid Voice Alert) */}
-          <div className="bg-white border border-slate-200 rounded-xl p-3 space-y-2.5 shadow-xs">
+          {/* Primary Touch-Friendly Staff Counter & Voice Control Bar */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3 shadow-xs">
+            {/* Row 1: Voice Clarity Bar + Secondary Tools Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={onOpenDriverPortal}
-                  className="bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Truck className="w-3.5 h-3.5 text-amber-300" />
-                  <span>
-                    {isEn
-                      ? `Driver Portal (${activeDeliveryCount})`
-                      : `ផ្ទាំងអ្នកដឹក (${activeDeliveryCount})`}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(`${baseShareUrl}?driver=1`);
-                    onToast(
-                      isEn ? '✓ Copied Driver Portal link!' : '✓ បាន Copy Link ផ្ទាំងអ្នកដឹករួចរាល់!'
-                    );
-                  }}
-                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Copy Driver Link' : 'Copy Link'}</span>
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-500 hidden sm:inline">
-                  {isEn ? `Unpaid Alert (${unpaidOrdersCount}):` : `ដាស់តឿនមិនទាន់បង់ (${unpaidOrdersCount}):`}
-                </span>
-                <label className="inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-700 cursor-pointer whitespace-nowrap">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(shopSettings.unpaidAutoAlertEnabled)}
-                    onChange={(e) =>
-                      persistShopSettingPatch({ unpaidAutoAlertEnabled: e.target.checked })
-                    }
-                    className="rounded accent-[#0D4A3E]"
-                  />
-                  <span>{isEn ? 'Auto Timer' : 'រោទ៍អូតូ'}</span>
-                </label>
-                {shopSettings.unpaidAutoAlertEnabled && (
-                  <select
-                    value={shopSettings.unpaidAlertMinutes || 10}
-                    onChange={(e) =>
-                      persistShopSettingPatch({ unpaidAlertMinutes: Number(e.target.value) || 10 })
-                    }
-                    className="bg-slate-50 border border-slate-200 px-2 py-1 rounded-lg text-[11px] font-bold text-slate-800"
-                  >
-                    <option value={3}>3 {isEn ? 'min' : 'នាទី'}</option>
-                    <option value={5}>5 {isEn ? 'min' : 'នាទី'}</option>
-                    <option value={10}>10 {isEn ? 'min' : 'នាទី'}</option>
-                    <option value={15}>15 {isEn ? 'min' : 'នាទី'}</option>
-                  </select>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    playUnpaidVoiceAlert({
-                      audioDataUri: shopSettings.unpaidVoiceAlertAudio,
-                      text: voiceTextDraft || shopSettings.unpaidVoiceAlertText,
-                      lang,
-                      tableNum: 1,
-                      amountUsd: 3.5,
-                    });
-                    onToast(isEn ? '🔊 Playing test voice alert' : '🔊 កំពុងសាកល្បងសារសំលេង...');
-                  }}
-                  className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
-                >
-                  <Play className="w-3 h-3" />
-                  <span>{isEn ? 'Test' : 'សាក'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowVoiceStudio((prev) => !prev)}
-                  className={`text-[11px] font-bold px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
-                    showVoiceStudio
-                      ? 'bg-amber-500 text-white'
-                      : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'
+                  onClick={toggleSoundAlert}
+                  className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+                    voiceOrdersEnabled
+                      ? 'bg-[#0D4A3E] text-white hover:bg-[#09352C]'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200'
                   }`}
                 >
-                  <Mic className="w-3 h-3" />
-                  <span>{showVoiceStudio ? (isEn ? 'Hide Voice' : 'បិទ') : isEn ? 'Voice Studio' : 'ថតសំលេង'}</span>
+                  {voiceOrdersEnabled ? (
+                    <BellRing className="w-4 h-4 text-amber-300 shrink-0" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>
+                    {voiceOrdersEnabled
+                      ? isEn
+                        ? 'Order Voice: ON'
+                        : 'សំឡេងហៅតុ៖ បើក'
+                      : isEn
+                        ? 'Order Voice: OFF'
+                        : 'សំឡេងហៅតុ៖ បិទ'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleTestOrderVoice()}
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  <Play className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Test Voice' : 'សាកសំឡេង'}</span>
+                </button>
+
+                {/* Voice Tone & Clarity Pace Selectors */}
+                <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200">
+                  {(
+                    [
+                      ['Kore', isEn ? 'Female' : 'ស្រីច្បាស់'],
+                      ['Charon', isEn ? 'Male' : 'ប្រុសច្បាស់'],
+                      ['Puck', isEn ? 'Bright' : 'រស់រវើក'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        handleSelectVoiceName(id);
+                        handleTestOrderVoice(id, orderVoicePace);
+                      }}
+                      className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                        orderVoiceName === id
+                          ? 'bg-white text-[#0D4A3E] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200">
+                  {(
+                    [
+                      ['clear', isEn ? 'Extra Clear' : 'យឺត ច្បាស់'],
+                      ['normal', isEn ? 'Normal' : 'ធម្មតា'],
+                    ] as const
+                  ).map(([pace, label]) => (
+                    <button
+                      key={pace}
+                      type="button"
+                      onClick={() => {
+                        handleSelectVoicePace(pace);
+                        handleTestOrderVoice(orderVoiceName, pace);
+                      }}
+                      className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                        orderVoicePace === pace
+                          ? 'bg-white text-[#0D4A3E] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowCounterOpsDrawer((v) => !v)}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border whitespace-nowrap transition-colors ${
+                    showCounterOpsDrawer
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isEn
+                      ? `Delivery & Alerts (${activeDeliveryCount})`
+                      : `ដឹកជញ្ជូន & រោទ៍ (${activeDeliveryCount})`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSalesReport((v) => !v)}
+                  className={`min-h-[44px] text-xs px-3 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 border whitespace-nowrap transition-colors ${
+                    showSalesReport
+                      ? 'bg-[#0D4A3E] text-white border-[#0D4A3E]'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Sales & Excel' : 'របាយការណ៍ & Excel'}</span>
                 </button>
               </div>
             </div>
 
-            {showVoiceStudio && (
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={savingVoiceConfig}
-                    onClick={handleStartVoiceRecording}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                      isRecordingVoice
-                        ? 'bg-red-600 hover:bg-red-700 text-white'
-                        : 'bg-[#0D4A3E] hover:bg-[#09352C] text-white'
-                    }`}
-                  >
-                    <Mic className="w-3.5 h-3.5" />
-                    <span>
-                      {isRecordingVoice
-                        ? isEn
-                          ? `Stop (${recordingSeconds}s / 12s)`
-                          : `ឈប់ថត (${recordingSeconds}s / 12s)`
-                        : isEn
-                          ? 'Record Shop Voice (12s)'
-                          : 'ថតសំលេងម្ចាស់ហាង (12s)'}
-                    </span>
-                  </button>
-                  {shopSettings.unpaidVoiceAlertAudio && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          playUnpaidVoiceAlert({
-                            audioDataUri: shopSettings.unpaidVoiceAlertAudio,
-                            speakFallback: false,
-                          })
-                        }
-                        className="bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>{isEn ? 'Play Recording' : 'ស្តាប់សំលេងថត'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => persistShopSettingPatch({ unpaidVoiceAlertAudio: '' })}
-                        className="bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1"
-                      >
-                        <VolumeX className="w-3.5 h-3.5" />
-                        <span>{isEn ? 'Clear Clip' : 'លុបសំលេងថត'}</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-bold text-slate-600 block">
-                    {isEn
-                      ? 'Auto-Spoken Message Text (when no voice clip or TTS fallback):'
-                      : 'អត្ថបទអានសំលេង (ប្រើ {table} សម្រាប់តុ, {amount} សម្រាប់ទឹកប្រាក់)៖'}
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      type="text"
-                      value={voiceTextDraft}
-                      onChange={(e) => setVoiceTextDraft(e.target.value)}
-                      placeholder={
-                        isEn
-                          ? 'Excuse me Table {table}, please complete payment of ${amount}.'
-                          : 'សូមអភ័យទោស ភ្ញៀវតុលេខ {table} ភ្លេចទូទាត់ប្រាក់ {amount} ដុល្លារហើយ សូមមេត្តាគិតលុយផង!'
-                      }
-                      className="flex-1 min-w-0 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs"
-                    />
+            {showCounterOpsDrawer && (
+              <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
                     <button
                       type="button"
-                      disabled={savingVoiceConfig}
-                      onClick={handleSaveVoiceAlertConfig}
-                      className="bg-[#0D4A3E] hover:bg-[#09352C] text-white px-3.5 py-1.5 rounded-lg text-xs font-bold shrink-0"
+                      onClick={onOpenDriverPortal}
+                      className="min-h-[40px] bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-3.5 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
-                      {savingVoiceConfig
-                        ? isEn
-                          ? 'Saving...'
-                          : 'កំពុងរក្សាទុក...'
-                        : isEn
-                          ? 'Save Text'
-                          : 'រក្សាទុក'}
+                      <Truck className="w-4 h-4 text-amber-300" />
+                      <span>
+                        {isEn
+                          ? `Driver Portal (${activeDeliveryCount})`
+                          : `ផ្ទាំងអ្នកដឹក (${activeDeliveryCount})`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(`${baseShareUrl}?driver=1`);
+                        onToast(
+                          isEn ? '✓ Copied Driver Portal link!' : '✓ បាន Copy Link ផ្ទាំងអ្នកដឹករួចរាល់!'
+                        );
+                      }}
+                      className="min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Copy Driver Link' : 'Copy Link'}</span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-500">
+                      {isEn ? `Unpaid Alert (${unpaidOrdersCount}):` : `ដាស់តឿនមិនទាន់បង់ (${unpaidOrdersCount}):`}
+                    </span>
+                    <label className="min-h-[40px] inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 cursor-pointer whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(shopSettings.unpaidAutoAlertEnabled)}
+                        onChange={(e) =>
+                          persistShopSettingPatch({ unpaidAutoAlertEnabled: e.target.checked })
+                        }
+                        className="rounded accent-[#0D4A3E]"
+                      />
+                      <span>{isEn ? 'Auto Timer' : 'រោទ៍អូតូ'}</span>
+                    </label>
+                    {shopSettings.unpaidAutoAlertEnabled && (
+                      <select
+                        value={shopSettings.unpaidAlertMinutes || 10}
+                        onChange={(e) =>
+                          persistShopSettingPatch({ unpaidAlertMinutes: Number(e.target.value) || 10 })
+                        }
+                        className="min-h-[40px] bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-800"
+                      >
+                        <option value={3}>3 {isEn ? 'min' : 'នាទី'}</option>
+                        <option value={5}>5 {isEn ? 'min' : 'នាទី'}</option>
+                        <option value={10}>10 {isEn ? 'min' : 'នាទី'}</option>
+                        <option value={15}>15 {isEn ? 'min' : 'នាទី'}</option>
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playUnpaidVoiceAlert({
+                          audioDataUri: shopSettings.unpaidVoiceAlertAudio,
+                          text: voiceTextDraft || shopSettings.unpaidVoiceAlertText,
+                          lang,
+                          tableNum: 1,
+                          amountUsd: 3.5,
+                        });
+                        onToast(isEn ? '🔊 Playing test unpaid alert' : '🔊 កំពុងសាកល្បងសារទារប្រាក់...');
+                      }}
+                      className="min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-3 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Test' : 'សាក'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowVoiceStudio((prev) => !prev)}
+                      className={`min-h-[40px] text-xs font-bold px-3 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                        showVoiceStudio
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'
+                      }`}
+                    >
+                      <Mic className="w-3.5 h-3.5" />
+                      <span>{showVoiceStudio ? (isEn ? 'Hide Clip' : 'បិទ') : isEn ? 'Record Clip' : 'ថតសំឡេង'}</span>
                     </button>
                   </div>
                 </div>
+
+                {showVoiceStudio && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={savingVoiceConfig}
+                        onClick={handleStartVoiceRecording}
+                        className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
+                          isRecordingVoice
+                            ? 'bg-red-600 hover:bg-red-700 text-white'
+                            : 'bg-[#0D4A3E] hover:bg-[#09352C] text-white'
+                        }`}
+                      >
+                        <Mic className="w-4 h-4" />
+                        <span>
+                          {isRecordingVoice
+                            ? isEn
+                              ? `Stop (${recordingSeconds}s / 12s)`
+                              : `ឈប់ថត (${recordingSeconds}s / 12s)`
+                            : isEn
+                              ? 'Record Shop Voice (12s)'
+                              : 'ថតសំលេងម្ចាស់ហាង (12s)'}
+                        </span>
+                      </button>
+                      {shopSettings.unpaidVoiceAlertAudio && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              playUnpaidVoiceAlert({
+                                audioDataUri: shopSettings.unpaidVoiceAlertAudio,
+                                speakFallback: false,
+                              })
+                            }
+                            className="min-h-[40px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                            <span>{isEn ? 'Play Recording' : 'ស្តាប់សំលេងថត'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => persistShopSettingPatch({ unpaidVoiceAlertAudio: '' })}
+                            className="min-h-[40px] bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1"
+                          >
+                            <VolumeX className="w-3.5 h-3.5" />
+                            <span>{isEn ? 'Clear Clip' : 'លុបសំលេងថត'}</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-600 block">
+                        {isEn
+                          ? 'Auto-Spoken Unpaid Reminder Text:'
+                          : 'អត្ថបទអានសំលេងទារប្រាក់ (ប្រើ {table} សម្រាប់តុ, {amount} សម្រាប់ទឹកប្រាក់)៖'}
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={voiceTextDraft}
+                          onChange={(e) => setVoiceTextDraft(e.target.value)}
+                          placeholder={
+                            isEn
+                              ? 'Excuse me Table {table}, please complete payment of ${amount}.'
+                              : 'សូមអភ័យទោស ភ្ញៀវតុលេខ {table} ភ្លេចទូទាត់ប្រាក់ {amount} ដុល្លារហើយ សូមមេត្តាគិតលុយផង!'
+                          }
+                          className="flex-1 min-w-0 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingVoiceConfig}
+                          onClick={handleSaveVoiceAlertConfig}
+                          className="min-h-[40px] bg-[#0D4A3E] hover:bg-[#09352C] text-white px-4 py-2 rounded-xl text-xs font-bold shrink-0"
+                        >
+                          {savingVoiceConfig
+                            ? isEn
+                              ? 'Saving...'
+                              : 'កំពុងរក្សាទុក...'
+                            : isEn
+                              ? 'Save Text'
+                              : 'រក្សាទុក'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
+
+            {/* Row 2: Big Touch Status Tabs + View Mode + Search */}
+            <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
+              <div className="flex flex-wrap justify-between items-center gap-2">
+                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                  {(
+                    [
+                      { id: 'All', label: isEn ? `All (${orders.length})` : `ទាំងអស់ (${orders.length})` },
+                      { id: 'Pending', label: isEn ? `New (${pendingCount})` : `ចូលថ្មី (${pendingCount})` },
+                      { id: 'Brewing', label: isEn ? `Brewing (${brewingCount})` : `កំពុងឆុង (${brewingCount})` },
+                      { id: 'Ready', label: isEn ? `Ready (${readyCount})` : `រួចរាល់ (${readyCount})` },
+                      {
+                        id: 'Unpaid',
+                        label: `${isEn ? 'Unpaid' : 'មិនទាន់បង់'}${unpaidOrdersCount > 0 ? ` (${unpaidOrdersCount})` : ''}`,
+                      },
+                      { id: 'Completed', label: getOrderStatusText('Completed', lang) },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setOrderFilter(st.id)}
+                      className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${
+                        orderFilter === st.id
+                          ? st.id === 'Unpaid'
+                            ? 'bg-red-600 text-white'
+                            : st.id === 'Pending'
+                              ? 'bg-amber-400 text-slate-900'
+                              : 'bg-[#0D4A3E] text-white'
+                          : 'bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setOrderViewMode('board')}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                        orderViewMode === 'board'
+                          ? 'bg-white text-[#0D4A3E] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Columns3 className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Board' : 'ក្តារ ៣ ជួរ'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrderViewMode('grid')}
+                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                        orderViewMode === 'grid'
+                          ? 'bg-white text-[#0D4A3E] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Large Cards' : 'កាតធំងាយចុច'}</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (completedOrdersCount === 0) {
+                        onToast(isEn ? 'No completed orders to clear.' : 'មិនទាន់មានការកម្ម៉ង់រួចរាល់សម្រាប់សម្អាតទេ។');
+                        return;
+                      }
+                      if (!confirmClearCompleted) {
+                        setConfirmClearCompleted(true);
+                        return;
+                      }
+                      setConfirmClearCompleted(false);
+                      onClearCompletedOrders();
+                    }}
+                    className={`min-h-[44px] text-xs px-3 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                      confirmClearCompleted
+                        ? 'bg-[#0D4A3E] text-white'
+                        : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200/80'
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>
+                      {confirmClearCompleted
+                        ? isEn
+                          ? `Confirm Clear & Keep Income (${completedOrdersCount})`
+                          : `បញ្ជាក់សម្អាត & រក្សាចំណូល (${completedOrdersCount})`
+                        : isEn
+                          ? `Clear Done${completedOrdersCount > 0 ? ` (${completedOrdersCount})` : ''}`
+                          : `សម្អាតដែលរួច${completedOrdersCount > 0 ? ` (${completedOrdersCount})` : ''}`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={orderSearch}
+                  onChange={(e) => setOrderSearch(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? 'Search table #, drink name, Order ID, or customer...'
+                      : 'ស្វែងរកតាម លេខតុ, ឈ្មោះភេសជ្ជៈ, លេខកម្ម៉ង់ ឬឈ្មោះភ្ញៀវ...'
+                  }
+                  className="w-full min-h-[44px] pl-10 pr-10 py-2 bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-sm outline-none focus:border-[#0D4A3E]"
+                />
+                {orderSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setOrderSearch('')}
+                    aria-label={isEn ? 'Clear search' : 'សម្អាត'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 flex items-center justify-center"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
           {pendingKhqrSessions.length > 0 && (
@@ -3124,7 +3598,7 @@ export function AdminDashboard({
                       : `ការទូទាត់ KHQR កំពុងរង់ចាំអនុម័ត (${pendingKhqrSessions.length})`}
                   </span>
                 </p>
-                <span className="text-[10px] font-semibold text-sky-800 bg-white px-2 py-0.5 rounded-lg border border-sky-200">
+                <span className="text-xs font-semibold text-sky-800">
                   {isEn ? 'Approve on Web or Telegram' : 'អនុម័តលើវេបសាយ ឬ Telegram'}
                 </span>
               </div>
@@ -3138,13 +3612,14 @@ export function AdminDashboard({
                   return (
                     <div
                       key={sess.id}
-                      className="bg-white border border-sky-200/80 rounded-xl p-3 space-y-2 shadow-sm"
+                      className="bg-white border border-sky-200/80 rounded-xl p-3.5 space-y-2.5 shadow-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-slate-900 font-mono-num truncate">
+                          <p className="text-sm font-bold text-slate-900 font-mono-num truncate">
                             {sess.billNumber}{' '}
-                            <span className="text-[10px] font-sans font-semibold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">
+                            <span className="text-xs font-sans font-semibold text-sky-700">
+                              ·{' '}
                               {sess.status === 'awaiting_owner'
                                 ? isEn
                                   ? 'Requested'
@@ -3154,27 +3629,27 @@ export function AdminDashboard({
                                   : 'កំពុងស្កេន QR'}
                             </span>
                           </p>
-                          <p className="text-[11px] text-slate-600 truncate mt-0.5">
+                          <p className="text-xs text-slate-600 truncate mt-0.5">
                             {sess.customerName || (isEn ? 'Guest' : 'ភ្ញៀវ')}{' '}
                             {sess.customerPhone ? `(${sess.customerPhone})` : ''}
                           </p>
                           {sess.transactionRef && (
-                            <p className="text-[10px] font-mono-num text-slate-500 truncate">
+                            <p className="text-[11px] font-mono-num text-slate-500 truncate">
                               Ref: {sess.transactionRef}
                             </p>
                           )}
                         </div>
-                        <span className="font-bold font-mono-num text-xs text-[#E1232E] shrink-0">
+                        <span className="font-bold font-mono-num text-sm text-[#E1232E] shrink-0">
                           {amtDisplay}
                         </span>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => handleDecideKhqr(sess.id, 'approve')}
-                          className="flex-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+                          className="flex-1 min-h-[44px] bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold px-3 py-2 rounded-xl whitespace-nowrap"
                         >
                           ✅ {isEn ? 'Approve Paid' : 'ប្រាក់ចូលគ្រប់ & អនុម័ត'}
                         </button>
@@ -3182,7 +3657,7 @@ export function AdminDashboard({
                           type="button"
                           disabled={busy}
                           onClick={() => handleDecideKhqr(sess.id, 'amount_mismatch')}
-                          className="bg-amber-100 hover:bg-amber-200 disabled:opacity-60 text-amber-900 text-[11px] font-bold px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+                          className="min-h-[44px] bg-amber-100 hover:bg-amber-200 disabled:opacity-60 text-amber-900 text-xs font-bold px-3 py-2 rounded-xl whitespace-nowrap"
                         >
                           ⚠️ {isEn ? 'Short' : 'ខ្វះលុយ'}
                         </button>
@@ -3190,7 +3665,7 @@ export function AdminDashboard({
                           type="button"
                           disabled={busy}
                           onClick={() => handleDecideKhqr(sess.id, 'reject')}
-                          className="bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+                          className="min-h-[44px] bg-red-50 hover:bg-red-100 disabled:opacity-60 text-red-700 text-xs font-bold px-3 py-2 rounded-xl whitespace-nowrap"
                         >
                           ❌ {isEn ? 'Reject' : 'បដិសេធ'}
                         </button>
@@ -3198,7 +3673,7 @@ export function AdminDashboard({
                           <button
                             type="button"
                             onClick={() => setPreviewSlipUrl(sess.slipImg || null)}
-                            className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold px-2.5 py-1.5 rounded-lg whitespace-nowrap"
+                            className="min-h-[44px] bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-3 py-2 rounded-xl whitespace-nowrap"
                           >
                             {isEn ? 'Slip' : 'មើល Slip'}
                           </button>
@@ -3211,290 +3686,157 @@ export function AdminDashboard({
             </div>
           )}
 
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <div className="flex gap-1.5 overflow-x-auto">
-                {(['All', 'Unpaid', 'Pending', 'Brewing', 'Ready', 'Completed'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setOrderFilter(st)}
-                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${
-                      orderFilter === st
-                        ? st === 'Unpaid'
-                          ? 'bg-red-600 text-white'
-                          : 'bg-[#0D4A3E] text-white'
-                        : 'bg-white border border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    {st === 'All'
-                      ? isEn
-                        ? 'All'
-                        : 'ទាំងអស់'
-                      : st === 'Unpaid'
-                        ? `${isEn ? 'Unpaid' : 'មិនទាន់បង់'}${unpaidOrdersCount > 0 ? ` (${unpaidOrdersCount})` : ''}`
-                        : getOrderStatusText(st, lang)}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                <div className="inline-flex p-0.5 bg-slate-100 rounded-lg border border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setOrderViewMode('board')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${
-                      orderViewMode === 'board'
-                        ? 'bg-white text-[#0D4A3E] shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Columns3 className="w-3.5 h-3.5" />
-                    <span>{isEn ? 'Board' : 'ក្តារកម្ម៉ង់'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOrderViewMode('grid')}
-                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${
-                      orderViewMode === 'grid'
-                        ? 'bg-white text-[#0D4A3E] shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>{isEn ? 'Grid' : 'តារាង'}</span>
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowSalesReport((v) => !v)}
-                  className={`text-xs px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1 border transition-colors ${
-                    showSalesReport
-                      ? 'bg-[#0D4A3E] text-white border-[#0D4A3E]'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <BarChart3 className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Sales Report' : 'របាយការណ៍លក់'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExportOrdersCsv(reportOrders)}
-                  className="text-xs text-[#0D4A3E] bg-[#E8F2EF] hover:bg-[#d5ebe4] px-2.5 py-1.5 rounded-lg font-bold flex items-center gap-1"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Export CSV' : 'ទាញយក CSV'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (completedOrdersCount === 0) {
-                      onToast(isEn ? 'No completed orders to clear.' : 'មិនទាន់មានការកម្ម៉ង់រួចរាល់សម្រាប់សម្អាតទេ។');
-                      return;
-                    }
-                    if (!confirmClearCompleted) {
-                      setConfirmClearCompleted(true);
-                      return;
-                    }
-                    setConfirmClearCompleted(false);
-                    onClearCompletedOrders();
-                  }}
-                  className={`text-xs px-2.5 py-1.5 rounded-lg font-semibold flex items-center gap-1 transition-colors ${
-                    confirmClearCompleted
-                      ? 'bg-[#0D4A3E] text-white'
-                      : 'text-red-600 hover:bg-red-50'
-                  }`}
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>
-                    {confirmClearCompleted
-                      ? isEn
-                        ? `Confirm Clear & Keep Income (${completedOrdersCount})`
-                        : `បញ្ជាក់សម្អាត & រក្សាចំណូល (${completedOrdersCount})`
-                      : isEn
-                        ? `Clear Completed${completedOrdersCount > 0 ? ` (${completedOrdersCount})` : ''}`
-                        : `សម្អាតដែលរួច${completedOrdersCount > 0 ? ` (${completedOrdersCount})` : ''}`}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {showSalesReport && (
-              <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
-                    {(
-                      [
-                        ['today', isEn ? 'Today' : 'ថ្ងៃនេះ'],
-                        ['7d', isEn ? '7 Days' : '7 ថ្ងៃ'],
-                        ['30d', isEn ? '30 Days' : '30 ថ្ងៃ'],
-                        ['all', isEn ? 'All Time' : 'ទាំងអស់'],
-                      ] as const
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setReportRange(id)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
-                          reportRange === id
-                            ? 'bg-white text-[#0D4A3E] shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+          {showSalesReport && (
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4 space-y-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+                  {(
+                    [
+                      ['today', isEn ? 'Today' : 'ថ្ងៃនេះ'],
+                      ['7d', isEn ? '7 Days' : '7 ថ្ងៃ'],
+                      ['30d', isEn ? '30 Days' : '30 ថ្ងៃ'],
+                      ['all', isEn ? 'All Time' : 'ទាំងអស់'],
+                    ] as const
+                  ).map(([id, label]) => (
                     <button
+                      key={id}
                       type="button"
-                      onClick={() => {
-                        if (!reportOrders.length) {
-                          onToast(
-                            isEn
-                              ? 'No orders in this range to export.'
-                              : 'មិនទាន់មានការកម្ម៉ង់ក្នុងរយៈពេលនេះសម្រាប់ទាញយកទេ!'
-                          );
-                          return;
-                        }
-                        exportSalesWorkbookXlsx({
-                          shopName: shopSettings.shopName || shopSettings.brandTitle,
-                          brandTitle: shopSettings.brandTitle,
-                          lang,
-                          rangeLabel: reportRange,
-                          orders: reportOrders,
-                          topItems: salesReportSummary.topItems,
-                        });
+                      onClick={() => setReportRange(id)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                        reportRange === id
+                          ? 'bg-white text-[#0D4A3E] shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!reportOrders.length) {
                         onToast(
                           isEn
-                            ? '✓ Exported formatted Sales Excel (.xlsx)!'
-                            : '✓ បានទាញយករបាយការណ៍លក់ Excel (.xlsx) យ៉ាងស្អាត!'
+                            ? 'No orders in this range to export.'
+                            : 'មិនទាន់មានការកម្ម៉ង់ក្នុងរយៈពេលនេះសម្រាប់ទាញយកទេ!'
                         );
-                      }}
-                      className="bg-[#0D4A3E] hover:bg-[#09352C] text-white text-[11px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Excel (.xlsx)' : 'ទាញយក Excel (.xlsx)'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleExportOrdersCsv(reportOrders)}
-                      className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Orders CSV' : 'CSV'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleExportItemsCsv}
-                      className="bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] text-[11px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Best Sellers CSV' : 'លក់ដាច់ CSV'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('finance')}
-                      className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
-                    >
-                      <Wallet className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Income & Expense' : 'ចំណូល-ចំណាយ'}</span>
-                    </button>
-                  </div>
+                        return;
+                      }
+                      exportSalesWorkbookXlsx({
+                        shopName: shopSettings.shopName || shopSettings.brandTitle,
+                        brandTitle: shopSettings.brandTitle,
+                        lang,
+                        rangeLabel: reportRange,
+                        orders: reportOrders,
+                        topItems: salesReportSummary.topItems,
+                      });
+                      onToast(
+                        isEn
+                          ? '✓ Exported formatted Sales Excel (.xlsx)!'
+                          : '✓ បានទាញយករបាយការណ៍លក់ Excel (.xlsx) យ៉ាងស្អាត!'
+                      );
+                    }}
+                    className="bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5"
+                  >
+                    <FileSpreadsheet className="w-4 h-4" />
+                    <span>{isEn ? 'Excel (.xlsx)' : 'ទាញយក Excel (.xlsx)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportOrdersCsv(reportOrders)}
+                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'Orders CSV' : 'CSV'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportItemsCsv}
+                    className="bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'Best Sellers CSV' : 'លក់ដាច់ CSV'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('finance')}
+                    className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold px-3 py-2 rounded-xl flex items-center gap-1.5"
+                  >
+                    <Wallet className="w-3.5 h-3.5" />
+                    <span>{isEn ? 'Income & Expense' : 'ចំណូល-ចំណាយ'}</span>
+                  </button>
                 </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                  <div className="bg-slate-50 rounded-xl p-2.5">
-                    <p className="text-[10px] text-slate-500">{isEn ? 'Orders / Items' : 'វិក្កយបត្រ / កែវ'}</p>
-                    <p className="font-bold font-mono-num text-slate-900 mt-0.5">
-                      {salesReportSummary.count} · {salesReportSummary.totalCups}
-                    </p>
-                  </div>
-                  <div className="bg-[#E8F2EF]/60 rounded-xl p-2.5">
-                    <p className="text-[10px] text-[#0D4A3E]">{isEn ? 'Gross Revenue' : 'ចំណូលសរុប'}</p>
-                    <p className="font-bold font-mono-num text-[#0D4A3E] mt-0.5">
-                      ${salesReportSummary.revenue.toFixed(2)}
-                    </p>
-                    {archivedReportSummary.count > 0 && (
-                      <p className="text-[10px] text-emerald-800/80 font-mono-num mt-0.5 truncate">
-                        {isEn
-                          ? `Includes +$${archivedReportSummary.revenue.toFixed(2)} (${archivedReportSummary.count} saved)`
-                          : `រួមទាំង +$${archivedReportSummary.revenue.toFixed(2)} (${archivedReportSummary.count} រក្សាទុក)`}
-                      </p>
-                    )}
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-2.5">
-                    <p className="text-[10px] text-slate-500">{isEn ? 'Verified Paid' : 'ទូទាត់រួច'}</p>
-                    <p className="font-bold font-mono-num text-emerald-700 mt-0.5">
-                      ${salesReportSummary.paidRevenue.toFixed(2)}
-                    </p>
-                  </div>
-                  <div className="bg-slate-50 rounded-xl p-2.5">
-                    <p className="text-[10px] text-slate-500">{isEn ? 'Avg Ticket / Disc.' : 'មធ្យម/វិក្កយបត្រ'}</p>
-                    <p className="font-bold font-mono-num text-slate-900 mt-0.5">
-                      ${salesReportSummary.avgTicket.toFixed(2)}
-                      {salesReportSummary.discountTotal > 0 && (
-                        <span className="text-[10px] text-slate-500 font-normal">
-                          {' '}
-                          (-${salesReportSummary.discountTotal.toFixed(2)})
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                {salesReportSummary.topItems.length > 0 && (
-                  <div className="pt-1 border-t border-slate-100 space-y-1.5">
-                    <p className="text-[11px] font-bold text-slate-700">
-                      {isEn ? 'Top Selling Items:' : 'មុខទំនិញលក់ដាច់ជាងគេ៖'}
-                    </p>
-                    <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-                      {salesReportSummary.topItems.slice(0, 6).map((item, idx) => (
-                        <div
-                          key={item.name}
-                          className="bg-slate-50 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
-                        >
-                          <span className="truncate font-semibold text-slate-800">
-                            {idx + 1}. {item.name}
-                          </span>
-                          <span className="font-mono-num font-bold text-[#0D4A3E] shrink-0">
-                            {item.qty}x · ${item.sales.toFixed(2)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
-            )}
 
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={orderSearch}
-                onChange={(e) => setOrderSearch(e.target.value)}
-                placeholder={
-                  isEn
-                    ? 'Search receipt / Order ID, customer name, phone, table, or item...'
-                    : 'ស្វែងរកវិក្កយបត្រ (លេខកម្ម៉ង់, ឈ្មោះភ្ញៀវ, លេខទូរស័ព្ទ, តុ, ឈ្មោះទំនិញ)...'
-                }
-                className="w-full pl-9 pr-8 py-2 bg-white border border-slate-200 rounded-xl text-xs outline-none focus:border-[#0D4A3E]"
-              />
-              {orderSearch && (
-                <button
-                  type="button"
-                  onClick={() => setOrderSearch('')}
-                  aria-label={isEn ? 'Clear search' : 'សម្អាត'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center"
-                >
-                  <X className="w-3 h-3" />
-                </button>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="bg-slate-50 rounded-xl p-2.5">
+                  <p className="text-[10px] text-slate-500">{isEn ? 'Orders / Items' : 'វិក្កយបត្រ / កែវ'}</p>
+                  <p className="font-bold font-mono-num text-slate-900 mt-0.5">
+                    {salesReportSummary.count} · {salesReportSummary.totalCups}
+                  </p>
+                </div>
+                <div className="bg-[#E8F2EF]/60 rounded-xl p-2.5">
+                  <p className="text-[10px] text-[#0D4A3E]">{isEn ? 'Gross Revenue' : 'ចំណូលសរុប'}</p>
+                  <p className="font-bold font-mono-num text-[#0D4A3E] mt-0.5">
+                    ${salesReportSummary.revenue.toFixed(2)}
+                  </p>
+                  {archivedReportSummary.count > 0 && (
+                    <p className="text-[10px] text-emerald-800/80 font-mono-num mt-0.5 truncate">
+                      {isEn
+                        ? `Includes +$${archivedReportSummary.revenue.toFixed(2)} (${archivedReportSummary.count} saved)`
+                        : `រួមទាំង +$${archivedReportSummary.revenue.toFixed(2)} (${archivedReportSummary.count} រក្សាទុក)`}
+                    </p>
+                  )}
+                </div>
+                <div className="bg-slate-50 rounded-xl p-2.5">
+                  <p className="text-[10px] text-slate-500">{isEn ? 'Verified Paid' : 'ទូទាត់រួច'}</p>
+                  <p className="font-bold font-mono-num text-emerald-700 mt-0.5">
+                    ${salesReportSummary.paidRevenue.toFixed(2)}
+                  </p>
+                </div>
+                <div className="bg-slate-50 rounded-xl p-2.5">
+                  <p className="text-[10px] text-slate-500">{isEn ? 'Avg Ticket / Disc.' : 'មធ្យម/វិក្កយបត្រ'}</p>
+                  <p className="font-bold font-mono-num text-slate-900 mt-0.5">
+                    ${salesReportSummary.avgTicket.toFixed(2)}
+                    {salesReportSummary.discountTotal > 0 && (
+                      <span className="text-[10px] text-slate-500 font-normal">
+                        {' '}
+                        (-${salesReportSummary.discountTotal.toFixed(2)})
+                      </span>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              {salesReportSummary.topItems.length > 0 && (
+                <div className="pt-1 border-t border-slate-100 space-y-1.5">
+                  <p className="text-xs font-bold text-slate-700">
+                    {isEn ? 'Top Selling Items:' : 'មុខទំនិញលក់ដាច់ជាងគេ៖'}
+                  </p>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                    {salesReportSummary.topItems.slice(0, 6).map((item, idx) => (
+                      <div
+                        key={item.name}
+                        className="bg-slate-50 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="truncate font-semibold text-slate-800">
+                          {idx + 1}. {item.name}
+                        </span>
+                        <span className="font-mono-num font-bold text-[#0D4A3E] shrink-0">
+                          {item.qty}x · ${item.sales.toFixed(2)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
-          </div>
+          )}
 
           {!filteredOrders.length ? (
-            <div className="bg-white p-12 rounded-xl border border-slate-200 text-center text-slate-400 text-sm">
+            <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center text-slate-400 text-sm">
               {orderSearch.trim()
                 ? isEn
                   ? 'No orders match your search.'
@@ -3509,20 +3851,20 @@ export function AdminDashboard({
                 [
                   {
                     key: 'Pending',
-                    title: isEn ? 'New / Pending' : 'ចូលថ្មី / រង់ចាំ',
-                    accent: 'bg-amber-400',
+                    title: isEn ? 'New / Pending' : 'ចូលថ្មី / រង់ចាំទទួល',
+                    headerBorder: 'border-amber-300 text-amber-950',
                     items: filteredOrders.filter((o) => o.status === 'Pending'),
                   },
                   {
                     key: 'Brewing',
                     title: isEn ? 'Brewing / Preparing' : 'កំពុងឆុង / រៀបចំ',
-                    accent: 'bg-sky-500',
+                    headerBorder: 'border-sky-300 text-sky-950',
                     items: filteredOrders.filter((o) => o.status === 'Brewing'),
                   },
                   {
                     key: 'ReadyDone',
                     title: isEn ? 'Ready & Completed' : 'រួចរាល់ & បញ្ចប់',
-                    accent: 'bg-emerald-500',
+                    headerBorder: 'border-emerald-300 text-emerald-950',
                     items: filteredOrders.filter(
                       (o) => o.status === 'Ready' || o.status === 'Completed'
                     ),
@@ -3531,23 +3873,20 @@ export function AdminDashboard({
               ).map((col) => (
                 <div
                   key={col.key}
-                  className="bg-slate-100/80 border border-slate-200/80 rounded-xl p-2.5 space-y-2.5"
+                  className="bg-slate-100/80 border border-slate-200/80 rounded-2xl p-3 space-y-3"
                 >
-                  <div className="flex items-center justify-between px-1.5 py-1">
-                    <div className="flex items-center gap-2">
-                      <span className={`w-2 h-2 rounded-full ${col.accent}`} />
-                      <span className="text-xs font-bold text-slate-800">{col.title}</span>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-mono-num tabular-nums text-[11px] font-bold text-slate-700">
+                  <div className={`flex items-center justify-between px-1 pb-2 border-b ${col.headerBorder}`}>
+                    <span className="text-sm font-extrabold">{col.title}</span>
+                    <span className="font-mono-num tabular-nums text-sm font-extrabold">
                       {col.items.length}
                     </span>
                   </div>
                   {col.items.length === 0 ? (
-                    <div className="bg-white/60 border border-dashed border-slate-200 rounded-xl py-8 text-center text-[11px] text-slate-400">
+                    <div className="bg-white/60 border border-dashed border-slate-200 rounded-xl py-8 text-center text-xs text-slate-400">
                       {isEn ? 'Queue empty' : 'មិនទាន់មាន'}
                     </div>
                   ) : (
-                    <div className="space-y-2.5">
+                    <div className="space-y-3">
                       {col.items.map((ord) => renderOrderCard(ord, true))}
                     </div>
                   )}
@@ -3555,7 +3894,7 @@ export function AdminDashboard({
               ))}
             </div>
           ) : (
-            <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
+            <div className="grid md:grid-cols-2 gap-4">
               {filteredOrders.map((ord) => renderOrderCard(ord, false))}
             </div>
           )}
@@ -3911,6 +4250,7 @@ export function AdminDashboard({
                       ? '+ Add New Drink / Food'
                       : '+ បន្ថែមភេសជ្ជៈ / អាហារថ្មី'}
                 </h3>
+
                 <form onSubmit={handleSaveMenuItem} className="space-y-2.5">
                   <select
                     value={itemType}
@@ -4142,7 +4482,7 @@ export function AdminDashboard({
                           src={resolveAssetUrl(itemImg, CAFE_ASSETS.icedLatte)}
                           alt="Preview"
                           onError={(e) => handleImgFallback(e, CAFE_ASSETS.icedLatte)}
-                          className="w-10 h-10 rounded-lg object-cover border shrink-0 bg-white"
+                          className="w-12 h-12 rounded-lg object-cover border shrink-0 bg-white"
                         />
                       )}
                       <input
@@ -4151,7 +4491,9 @@ export function AdminDashboard({
                         onChange={(e) => {
                           const f = e.target.files?.[0];
                           e.currentTarget.value = '';
-                          if (f) compressImageFile(f, 400, (b) => setItemImg(b), onToast);
+                          if (f) {
+                            compressImageFile(f, 400, (b) => setItemImg(b), onToast);
+                          }
                         }}
                         className="text-xs min-w-0 flex-1 w-full"
                       />

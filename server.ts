@@ -4621,6 +4621,87 @@ app.delete('/api/admin/finance/:id', (req, res) => {
   return res.json({ ok: true, entries: sortFinanceEntries(db.financeEntries) });
 });
 
+app.post('/api/admin/ai/order-tts', async (req, res) => {
+  if (!requireAdmin(req, res)) return;
+  const apiKey = getEffectiveGeminiKey();
+  if (!apiKey) {
+    return res.status(503).json({
+      ok: false,
+      error: 'GEMINI_API_KEY not configured on server',
+    });
+  }
+
+  const raw = (req.body || {}) as Record<string, unknown>;
+  const text = String(raw.text || '').trim().slice(0, 320);
+  if (!text) {
+    return res.status(400).json({ ok: false, error: 'Missing announcement text' });
+  }
+
+  const allowedVoices = new Set(['Kore', 'Charon', 'Puck', 'Fenrir', 'Zephyr']);
+  const requestedVoice = String(raw.voiceName || 'Kore').trim();
+  const voiceName = allowedVoices.has(requestedVoice) ? requestedVoice : 'Kore';
+  const clarityMode = raw.clarityMode === 'normal' ? 'normal' : 'clear';
+  const speechStyle =
+    clarityMode === 'normal'
+      ? 'Clear, warm, natural-paced cafe counter announcement with crisp articulation and clean pauses between the table number and each drink item.'
+      : 'Speak slowly, very clearly, loudly, and articulately like a polite Cambodian cafe counter announcer reading an order aloud over background cafe noise, pausing distinctly between the table number and every drink name.';
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  try {
+    const response = await runWithTimeout(
+      ai.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text,
+                speechMetadata: {
+                  style: speechStyle,
+                },
+              } as unknown as { text: string },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+        },
+      }),
+      12000,
+      'Gemini TTS timeout'
+    );
+
+    const parts = response.candidates?.[0]?.content?.parts || [];
+    for (const part of parts) {
+      if (part.inlineData?.data) {
+        const mime = part.inlineData.mimeType || 'audio/wav';
+        return res.json({
+          ok: true,
+          audioDataUri: `data:${mime};base64,${part.inlineData.data}`,
+        });
+      }
+    }
+    return res.status(502).json({ ok: false, error: 'TTS response returned no audio' });
+  } catch (err) {
+    console.error('AI order-tts error:', sanitizeGeminiDiagnostic(err instanceof Error ? err.message : String(err)));
+    return res.status(502).json({ ok: false, error: 'Failed to synthesize voice announcement' });
+  }
+});
+
 function formatCambodiaDate(ms: number): string {
   const safeMs = Number.isFinite(ms) && ms > 0 ? ms : Date.now();
   return new Date(safeMs + 7 * 3600_000).toISOString().slice(0, 10);
