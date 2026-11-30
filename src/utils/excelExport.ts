@@ -1,128 +1,19 @@
+import type ExcelJS from 'exceljs';
 import type { AppLang, FinanceEntry, Order } from '../types';
 import { CAFE_ASSETS, resolveAssetUrl } from './cafeUtils';
 
-// ---- Minimal Standards-Compliant ZIP Builder (STORE method, UTF-8 filenames) ----
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (let i = 0; i < bytes.length; i++) {
-    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function toDosTimeDate(d: Date): { time: number; date: number } {
-  const yr = Math.max(1980, d.getFullYear());
-  const time = ((d.getHours() & 0x1f) << 11) | ((d.getMinutes() & 0x3f) << 5) | ((d.getSeconds() >> 1) & 0x1f);
-  const date = (((yr - 1980) & 0x7f) << 9) | (((d.getMonth() + 1) & 0x0f) << 5) | (d.getDate() & 0x1f);
-  return { time, date };
-}
-
-function buildZipArchive(entries: Array<{ name: string; content: string | Uint8Array }>): Uint8Array {
-  const encoder = new TextEncoder();
-  const now = toDosTimeDate(new Date());
-  const localParts: Uint8Array[] = [];
-  const centralParts: Uint8Array[] = [];
-  let offset = 0;
-
-  for (const entry of entries) {
-    const nameBytes = encoder.encode(entry.name);
-    const dataBytes = typeof entry.content === 'string' ? encoder.encode(entry.content) : entry.content;
-    const crc = crc32(dataBytes);
-
-    // Local File Header (30 bytes + filename)
-    const lh = new Uint8Array(30 + nameBytes.length);
-    const lv = new DataView(lh.buffer);
-    lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true);
-    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
-    lv.setUint16(8, 0, true); // STORE
-    lv.setUint16(10, now.time, true);
-    lv.setUint16(12, now.date, true);
-    lv.setUint32(14, crc, true);
-    lv.setUint32(18, dataBytes.length, true);
-    lv.setUint32(22, dataBytes.length, true);
-    lv.setUint16(26, nameBytes.length, true);
-    lv.setUint16(28, 0, true);
-    lh.set(nameBytes, 30);
-
-    // Central Directory Header (46 bytes + filename)
-    const ch = new Uint8Array(46 + nameBytes.length);
-    const cv = new DataView(ch.buffer);
-    cv.setUint32(0, 0x02014b50, true);
-    cv.setUint16(4, 20, true);
-    cv.setUint16(6, 20, true);
-    cv.setUint16(8, 0x0800, true);
-    cv.setUint16(10, 0, true);
-    cv.setUint16(12, now.time, true);
-    cv.setUint16(14, now.date, true);
-    cv.setUint32(16, crc, true);
-    cv.setUint32(20, dataBytes.length, true);
-    cv.setUint32(24, dataBytes.length, true);
-    cv.setUint16(28, nameBytes.length, true);
-    cv.setUint16(30, 0, true);
-    cv.setUint16(32, 0, true);
-    cv.setUint16(34, 0, true);
-    cv.setUint16(36, 0, true);
-    cv.setUint32(38, 0, true);
-    cv.setUint32(42, offset, true);
-    ch.set(nameBytes, 46);
-
-    localParts.push(lh, dataBytes);
-    centralParts.push(ch);
-    offset += lh.length + dataBytes.length;
-  }
-
-  const centralSize = centralParts.reduce((acc, part) => acc + part.length, 0);
-  const eocd = new Uint8Array(22);
-  const ev = new DataView(eocd.buffer);
-  ev.setUint32(0, 0x06054b50, true);
-  ev.setUint16(4, 0, true);
-  ev.setUint16(6, 0, true);
-  ev.setUint16(8, entries.length, true);
-  ev.setUint16(10, entries.length, true);
-  ev.setUint32(12, centralSize, true);
-  ev.setUint32(16, offset, true);
-  ev.setUint16(20, 0, true);
-
-  const totalSize = offset + centralSize + eocd.length;
-  const out = new Uint8Array(totalSize);
-  let pos = 0;
-  for (const part of localParts) {
-    out.set(part, pos);
-    pos += part.length;
-  }
-  for (const part of centralParts) {
-    out.set(part, pos);
-    pos += part.length;
-  }
-  out.set(eocd, pos);
-  return out;
-}
-
-// ---- Shop Logo PNG Loader (Canvas-normalized rounded emblem for OOXML) ----
-function renderImageToEmblemPng(src: string, timeoutMs = 2800): Promise<Uint8Array | null> {
+// ---- Shop Logo PNG Base64 Loader (Canvas-normalized rounded emblem for ExcelJS) ----
+function renderImageToEmblemDataUrl(src: string, timeoutMs = 2800): Promise<string | null> {
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (bytes: Uint8Array | null) => {
+    const finish = (dataUrl: string | null) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
-      resolve(bytes);
+      resolve(dataUrl);
     };
     const timer = window.setTimeout(() => finish(null), timeoutMs);
     const img = new Image();
@@ -144,10 +35,14 @@ function renderImageToEmblemPng(src: string, timeoutMs = 2800): Promise<Uint8Arr
         const box = size - pad * 2;
         const radius = 32;
 
-        // Crisp white rounded emblem backing so logo stands out cleanly on dark emerald header
+        // Crisp white rounded emblem backing so logo pops cleanly on dark emerald header
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(pad, pad, box, box, radius);
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(pad, pad, box, box, radius);
+        } else {
+          ctx.rect(pad, pad, box, box);
+        }
         ctx.fillStyle = '#FFFFFF';
         ctx.fill();
         ctx.lineWidth = 4;
@@ -155,7 +50,6 @@ function renderImageToEmblemPng(src: string, timeoutMs = 2800): Promise<Uint8Arr
         ctx.stroke();
         ctx.clip();
 
-        // Cover-fit shop logo inside emblem
         const imgW = img.naturalWidth || img.width || size;
         const imgH = img.naturalHeight || img.height || size;
         const scale = Math.max(box / imgW, box / imgH);
@@ -166,18 +60,7 @@ function renderImageToEmblemPng(src: string, timeoutMs = 2800): Promise<Uint8Arr
         ctx.drawImage(img, dx, dy, drawW, drawH);
         ctx.restore();
 
-        canvas.toBlob(
-          async (blob) => {
-            if (!blob) {
-              finish(null);
-              return;
-            }
-            const buf = await blob.arrayBuffer();
-            finish(new Uint8Array(buf));
-          },
-          'image/png',
-          0.95
-        );
+        finish(canvas.toDataURL('image/png'));
       } catch {
         finish(null);
       }
@@ -187,52 +70,18 @@ function renderImageToEmblemPng(src: string, timeoutMs = 2800): Promise<Uint8Arr
   });
 }
 
-async function loadShopLogoPngBytes(logoImg?: string): Promise<Uint8Array | undefined> {
+async function loadShopLogoBase64(logoImg?: string): Promise<string | undefined> {
   const primary = resolveAssetUrl(logoImg, CAFE_ASSETS.logoEmblem);
-  const bytes = await renderImageToEmblemPng(primary);
-  if (bytes && bytes.length > 0) return bytes;
+  const dataUrl = await renderImageToEmblemDataUrl(primary);
+  if (dataUrl) return dataUrl;
   if (primary !== CAFE_ASSETS.logoEmblem) {
-    const fallbackBytes = await renderImageToEmblemPng(CAFE_ASSETS.logoEmblem);
-    if (fallbackBytes && fallbackBytes.length > 0) return fallbackBytes;
+    const fallbackUrl = await renderImageToEmblemDataUrl(CAFE_ASSETS.logoEmblem);
+    if (fallbackUrl) return fallbackUrl;
   }
   return undefined;
 }
 
-// ---- OOXML Helpers & Styles ----
-function xmlEsc(raw: unknown): string {
-  const cleaned = String(raw ?? '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
-  return cleaned
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
-
-function colLetter(zeroIdx: number): string {
-  let n = zeroIdx + 1;
-  let out = '';
-  while (n > 0) {
-    const rem = (n - 1) % 26;
-    out = String.fromCharCode(65 + rem) + out;
-    n = Math.floor((n - 1) / 26);
-  }
-  return out;
-}
-
-function sanitizeSheetName(raw: string, used: Set<string>): string {
-  let base = raw.replace(/[:\\/?*\[\]]/g, ' ').trim() || 'Sheet';
-  if (base.length > 31) base = base.slice(0, 31).trim();
-  let candidate = base;
-  let n = 2;
-  while (used.has(candidate.toLowerCase())) {
-    const suffix = ` ${n++}`;
-    candidate = `${base.slice(0, Math.max(1, 31 - suffix.length))}${suffix}`;
-  }
-  used.add(candidate.toLowerCase());
-  return candidate;
-}
-
+// ---- Sheet Spec & Style Definitions ----
 const STYLE = {
   DEFAULT: 0,
   BANNER_TITLE: 1,
@@ -295,7 +144,7 @@ type StyleId = (typeof STYLE)[keyof typeof STYLE];
 
 interface CellSpec {
   v?: string | number | null;
-  f?: string; // Excel formula without leading '='
+  f?: string;
   s?: StyleId;
   colSpan?: number;
   rowSpan?: number;
@@ -316,322 +165,465 @@ interface SheetSpec {
   logoColSpan?: number;
 }
 
-function buildStylesXml(): string {
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <numFmts count="4">
-    <numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00;&quot;-$&quot;#,##0.00;&quot;$0.00&quot;"/>
-    <numFmt numFmtId="165" formatCode="#,##0&quot; ៛&quot;;-#,##0&quot; ៛&quot;;&quot;0 ៛&quot;"/>
-    <numFmt numFmtId="166" formatCode="0.0%"/>
-    <numFmt numFmtId="167" formatCode="#,##0"/>
-  </numFmts>
-  <fonts count="19">
-    <font><sz val="10.5"/><color rgb="FF1E293B"/><name val="Arial"/></font>
-    <font><b/><sz val="15"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
-    <font><sz val="10"/><color rgb="FF0F3D33"/><name val="Arial"/></font>
-    <font><b/><sz val="11.5"/><color rgb="FF0D4A3E"/><name val="Arial"/></font>
-    <font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
-    <font><b/><sz val="10.5"/><color rgb="FF047857"/><name val="Arial"/></font>
-    <font><b/><sz val="10.5"/><color rgb="FFDC2626"/><name val="Arial"/></font>
-    <font><b/><sz val="10.5"/><color rgb="FF0F172A"/><name val="Arial"/></font>
-    <font><b/><sz val="11.5"/><color rgb="FF065F46"/><name val="Arial"/></font>
-    <font><b/><sz val="11.5"/><color rgb="FF991B1B"/><name val="Arial"/></font>
-    <font><b/><sz val="9.5"/><color rgb="FF475569"/><name val="Arial"/></font>
-    <font><b/><sz val="14"/><color rgb="FF047857"/><name val="Arial"/></font>
-    <font><b/><sz val="14"/><color rgb="FFDC2626"/><name val="Arial"/></font>
-    <font><b/><sz val="14"/><color rgb="FF065F46"/><name val="Arial"/></font>
-    <font><b/><sz val="14"/><color rgb="FF991B1B"/><name val="Arial"/></font>
-    <font><b/><sz val="14"/><color rgb="FF0D4A3E"/><name val="Arial"/></font>
-    <font><sz val="9.5"/><color rgb="FF475569"/><name val="Arial"/></font>
-    <font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Arial"/></font>
-    <font><sz val="10"/><color rgb="FF64748B"/><name val="Arial"/></font>
-  </fonts>
-  <fills count="12">
-    <fill><patternFill patternType="none"/></fill>
-    <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF0D4A3E"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFE8F2EF"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFD1FAE5"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
-  </fills>
-  <borders count="10">
-    <border><left/><right/><top/><bottom/><diagonal/></border>
-    <border>
-      <left style="hair"><color rgb="FFE2E8F0"/></left>
-      <right style="hair"><color rgb="FFE2E8F0"/></right>
-      <top style="thin"><color rgb="FFCBD5E1"/></top>
-      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
-    </border>
-    <border>
-      <left style="thin"><color rgb="FFCBD5E1"/></left>
-      <right style="thin"><color rgb="FFCBD5E1"/></right>
-      <top style="medium"><color rgb="FF0D4A3E"/></top>
-      <bottom style="double"><color rgb="FF0D4A3E"/></bottom>
-    </border>
-    <border>
-      <bottom style="medium"><color rgb="FF0D4A3E"/></bottom>
-    </border>
-    <border>
-      <left style="thin"><color rgb="FFCBD5E1"/></left>
-      <right style="thin"><color rgb="FFCBD5E1"/></right>
-      <top style="medium"><color rgb="FF0D4A3E"/></top>
-    </border>
-    <border>
-      <left style="thin"><color rgb="FFCBD5E1"/></left>
-      <right style="thin"><color rgb="FFCBD5E1"/></right>
-    </border>
-    <border>
-      <left style="thin"><color rgb="FFCBD5E1"/></left>
-      <right style="thin"><color rgb="FFCBD5E1"/></right>
-      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
-    </border>
-    <border>
-      <left style="thin"><color rgb="FFCBD5E1"/></left>
-      <right style="thin"><color rgb="FFCBD5E1"/></right>
-      <top style="medium"><color rgb="FFDC2626"/></top>
-    </border>
-    <border>
-      <left style="thin"><color rgb="FFCBD5E1"/></left>
-      <right style="thin"><color rgb="FFCBD5E1"/></right>
-      <top style="medium"><color rgb="FF047857"/></top>
-    </border>
-    <border>
-      <bottom style="medium"><color rgb="FF0D4A3E"/></bottom>
-    </border>
-  </borders>
-  <cellStyleXfs count="1">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
-  </cellStyleXfs>
-  <cellXfs count="55">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="3" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
-    <xf numFmtId="0" fontId="3" fillId="3" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
-    <xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
-    <xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
-    <xf numFmtId="0" fontId="18" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="5" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="5" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="6" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="6" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="165" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="166" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="167" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="167" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="8" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="17" fillId="10" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="7" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="7" fillId="7" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
-    <xf numFmtId="0" fontId="7" fillId="7" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="167" fontId="7" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="3" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="6" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="165" fontId="3" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="165" fontId="6" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="166" fontId="7" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="8" fillId="8" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="165" fontId="8" fillId="8" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="9" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="165" fontId="9" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="10" fillId="5" borderId="8" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="10" fillId="6" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="10" fillId="3" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="10" fillId="4" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="164" fontId="11" fillId="5" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="12" fillId="6" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="13" fillId="8" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="14" fillId="9" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="166" fontId="15" fillId="4" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="167" fontId="15" fillId="4" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="165" fontId="16" fillId="4" borderId="6" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="16" fillId="4" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="9" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="18" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
-  </cellXfs>
-  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
-</styleSheet>`;
-}
+const FMT_USD = '"$"#,##0.00;"-$"#,##0.00;"$0.00"';
+const FMT_KHR = '#,##0" ៛";-#,##0" ៛";"0 ៛"';
+const FMT_PCT = '0.0%';
+const FMT_INT = '#,##0';
 
-function estimateDisplayWidth(val: unknown): number {
-  const s = String(val ?? '');
-  if (!s) return 0;
-  let w = 0;
-  for (const ch of s) {
-    const code = ch.charCodeAt(0);
-    w += code >= 0x1780 && code <= 0x17ff ? 1.55 : code > 0xff ? 1.5 : 1.05;
+const fillSolid = (argb: string): ExcelJS.Fill => ({
+  type: 'pattern',
+  pattern: 'solid',
+  fgColor: { argb },
+});
+
+const BORDER_ROW: Partial<ExcelJS.Borders> = {
+  top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  left: { style: 'hair', color: { argb: 'FFE2E8F0' } },
+  right: { style: 'hair', color: { argb: 'FFE2E8F0' } },
+};
+
+const BORDER_TOTAL: Partial<ExcelJS.Borders> = {
+  top: { style: 'medium', color: { argb: 'FF0D4A3E' } },
+  bottom: { style: 'double', color: { argb: 'FF0D4A3E' } },
+  left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+};
+
+const BORDER_SECTION: Partial<ExcelJS.Borders> = {
+  bottom: { style: 'medium', color: { argb: 'FF0D4A3E' } },
+};
+
+const BORDER_KPI_SIDES: Partial<ExcelJS.Borders> = {
+  left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+};
+
+const BORDER_KPI_BOTTOM: Partial<ExcelJS.Borders> = {
+  left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+};
+
+function getExcelJsStyle(id: StyleId): Partial<ExcelJS.Style> {
+  const fBase = 'Arial';
+  switch (id) {
+    case STYLE.BANNER_TITLE:
+      return {
+        font: { name: fBase, size: 15, bold: true, color: { argb: 'FFFFFFFF' } },
+        fill: fillSolid('FF0D4A3E'),
+        alignment: { horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1 },
+      };
+    case STYLE.BANNER_SUBTITLE:
+      return {
+        font: { name: fBase, size: 10, color: { argb: 'FF0F3D33' } },
+        fill: fillSolid('FFE8F2EF'),
+        border: BORDER_SECTION,
+        alignment: { horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1 },
+      };
+    case STYLE.LOGO_BOX:
+      return {
+        font: { name: fBase, size: 12, bold: true, color: { argb: 'FFFFFFFF' } },
+        fill: fillSolid('FF0D4A3E'),
+        border: BORDER_SECTION,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      };
+    case STYLE.SECTION_HEADER:
+      return {
+        font: { name: fBase, size: 11.5, bold: true, color: { argb: 'FF0D4A3E' } },
+        fill: fillSolid('FFE8F2EF'),
+        border: BORDER_SECTION,
+        alignment: { horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1 },
+      };
+    case STYLE.TABLE_HEADER:
+      return {
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } },
+        fill: fillSolid('FF0D4A3E'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1 },
+      };
+    case STYLE.TABLE_HEADER_RIGHT:
+      return {
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } },
+        fill: fillSolid('FF0D4A3E'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.TABLE_HEADER_CENTER:
+      return {
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FFFFFFFF' } },
+        fill: fillSolid('FF0D4A3E'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.CELL_TEXT:
+      return {
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        border: BORDER_ROW,
+        alignment: { horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1 },
+      };
+    case STYLE.CELL_TEXT_ALT:
+      return {
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1 },
+      };
+    case STYLE.CELL_TEXT_MUTED:
+      return {
+        font: { name: fBase, size: 10, color: { argb: 'FF64748B' } },
+        border: BORDER_ROW,
+        alignment: { horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1 },
+      };
+    case STYLE.CELL_TEXT_MUTED_ALT:
+      return {
+        font: { name: fBase, size: 10, color: { argb: 'FF64748B' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'left', vertical: 'middle', wrapText: true, indent: 1 },
+      };
+    case STYLE.CELL_CENTER:
+      return {
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        border: BORDER_ROW,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.CELL_CENTER_ALT:
+      return {
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.CELL_USD:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_USD_ALT:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_INCOME_USD:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FF047857' } },
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_INCOME_USD_ALT:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FF047857' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_EXPENSE_USD:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FFDC2626' } },
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_EXPENSE_USD_ALT:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FFDC2626' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_KHR:
+      return {
+        numFmt: FMT_KHR,
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_KHR_ALT:
+      return {
+        numFmt: FMT_KHR,
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_PERCENT:
+      return {
+        numFmt: FMT_PCT,
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_PERCENT_ALT:
+      return {
+        numFmt: FMT_PCT,
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_INT:
+      return {
+        numFmt: FMT_INT,
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.CELL_INT_ALT:
+      return {
+        numFmt: FMT_INT,
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.STATUS_INCOME:
+      return {
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FF047857' } },
+        fill: fillSolid('FFECFDF5'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.STATUS_EXPENSE:
+      return {
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FFDC2626' } },
+        fill: fillSolid('FFFEF2F2'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.STATUS_PAID:
+      return {
+        font: { name: fBase, size: 11, bold: true, color: { argb: 'FF065F46' } },
+        fill: fillSolid('FFD1FAE5'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.STATUS_UNPAID:
+      return {
+        font: { name: fBase, size: 10, bold: true, color: { argb: 'FF92400E' } },
+        fill: fillSolid('FFFEF3C7'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.STATUS_NEUTRAL:
+      return {
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FF0F172A' } },
+        fill: fillSolid('FFF1F5F9'),
+        border: BORDER_ROW,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.TOTAL_LABEL:
+      return {
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FF0F172A' } },
+        fill: fillSolid('FFE2E8F0'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'left', vertical: 'middle', indent: 1 },
+      };
+    case STYLE.TOTAL_CENTER:
+      return {
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FF0F172A' } },
+        fill: fillSolid('FFE2E8F0'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      };
+    case STYLE.TOTAL_INT:
+      return {
+        numFmt: FMT_INT,
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FF0F172A' } },
+        fill: fillSolid('FFE2E8F0'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.TOTAL_USD:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 11.5, bold: true, color: { argb: 'FF0D4A3E' } },
+        fill: fillSolid('FFE2E8F0'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.TOTAL_EXPENSE_USD:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FFDC2626' } },
+        fill: fillSolid('FFFEE2E2'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.TOTAL_KHR:
+      return {
+        numFmt: FMT_KHR,
+        font: { name: fBase, size: 11.5, bold: true, color: { argb: 'FF0D4A3E' } },
+        fill: fillSolid('FFE2E8F0'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.TOTAL_EXPENSE_KHR:
+      return {
+        numFmt: FMT_KHR,
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FFDC2626' } },
+        fill: fillSolid('FFFEE2E2'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.TOTAL_PERCENT:
+      return {
+        numFmt: FMT_PCT,
+        font: { name: fBase, size: 10.5, bold: true, color: { argb: 'FF0F172A' } },
+        fill: fillSolid('FFE2E8F0'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.NET_PROFIT:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 11.5, bold: true, color: { argb: 'FF065F46' } },
+        fill: fillSolid('FFD1FAE5'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.NET_PROFIT_KHR:
+      return {
+        numFmt: FMT_KHR,
+        font: { name: fBase, size: 11.5, bold: true, color: { argb: 'FF065F46' } },
+        fill: fillSolid('FFD1FAE5'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.NET_LOSS:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 11.5, bold: true, color: { argb: 'FF991B1B' } },
+        fill: fillSolid('FFFEE2E2'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.NET_LOSS_KHR:
+      return {
+        numFmt: FMT_KHR,
+        font: { name: fBase, size: 11.5, bold: true, color: { argb: 'FF991B1B' } },
+        fill: fillSolid('FFFEE2E2'),
+        border: BORDER_TOTAL,
+        alignment: { horizontal: 'right', vertical: 'middle' },
+      };
+    case STYLE.KPI_LABEL_INCOME:
+      return {
+        font: { name: fBase, size: 9.5, bold: true, color: { argb: 'FF475569' } },
+        fill: fillSolid('FFECFDF5'),
+        border: { ...BORDER_KPI_SIDES, top: { style: 'medium', color: { argb: 'FF047857' } } },
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.KPI_LABEL_EXPENSE:
+      return {
+        font: { name: fBase, size: 9.5, bold: true, color: { argb: 'FF475569' } },
+        fill: fillSolid('FFFEF2F2'),
+        border: { ...BORDER_KPI_SIDES, top: { style: 'medium', color: { argb: 'FFDC2626' } } },
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.KPI_LABEL_NET:
+      return {
+        font: { name: fBase, size: 9.5, bold: true, color: { argb: 'FF475569' } },
+        fill: fillSolid('FFE8F2EF'),
+        border: { ...BORDER_KPI_SIDES, top: { style: 'medium', color: { argb: 'FF0D4A3E' } } },
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.KPI_LABEL_MARGIN:
+      return {
+        font: { name: fBase, size: 9.5, bold: true, color: { argb: 'FF475569' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: { ...BORDER_KPI_SIDES, top: { style: 'medium', color: { argb: 'FF0D4A3E' } } },
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    case STYLE.KPI_VAL_INCOME:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 14, bold: true, color: { argb: 'FF047857' } },
+        fill: fillSolid('FFECFDF5'),
+        border: BORDER_KPI_SIDES,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      };
+    case STYLE.KPI_VAL_EXPENSE:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 14, bold: true, color: { argb: 'FFDC2626' } },
+        fill: fillSolid('FFFEF2F2'),
+        border: BORDER_KPI_SIDES,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      };
+    case STYLE.KPI_VAL_PROFIT:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 14, bold: true, color: { argb: 'FF065F46' } },
+        fill: fillSolid('FFD1FAE5'),
+        border: BORDER_KPI_SIDES,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      };
+    case STYLE.KPI_VAL_LOSS:
+      return {
+        numFmt: FMT_USD,
+        font: { name: fBase, size: 14, bold: true, color: { argb: 'FF991B1B' } },
+        fill: fillSolid('FFFEE2E2'),
+        border: BORDER_KPI_SIDES,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      };
+    case STYLE.KPI_VAL_MARGIN:
+      return {
+        numFmt: FMT_PCT,
+        font: { name: fBase, size: 14, bold: true, color: { argb: 'FF0D4A3E' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_KPI_SIDES,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      };
+    case STYLE.KPI_VAL_INT:
+      return {
+        numFmt: FMT_INT,
+        font: { name: fBase, size: 14, bold: true, color: { argb: 'FF0D4A3E' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_KPI_SIDES,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      };
+    case STYLE.KPI_SUB_KHR:
+      return {
+        numFmt: FMT_KHR,
+        font: { name: fBase, size: 9.5, color: { argb: 'FF475569' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_KPI_BOTTOM,
+        alignment: { horizontal: 'center', vertical: 'middle' },
+      };
+    case STYLE.KPI_SUB_TEXT:
+      return {
+        font: { name: fBase, size: 9.5, color: { argb: 'FF475569' } },
+        fill: fillSolid('FFF8FAFC'),
+        border: BORDER_KPI_BOTTOM,
+        alignment: { horizontal: 'center', vertical: 'middle', wrapText: true },
+      };
+    default:
+      return {
+        font: { name: fBase, size: 10.5, color: { argb: 'FF1E293B' } },
+        alignment: { vertical: 'middle' },
+      };
   }
-  return Math.ceil(w);
 }
 
-function buildWorksheetXml(sheet: SheetSpec, hasDrawing: boolean): string {
-  const merges: string[] = [];
-  const computedWidths: number[] = [...(sheet.colWidths || [])];
-  const covered = new Map<string, StyleId>();
-  let maxColsSeen = 0;
-
-  const rowXmls: string[] = sheet.rows.map((row, rIdx) => {
-    const rowNum = rIdx + 1;
-    let cIdx = 0;
-    const cellXmls: string[] = [];
-
-    const flushCovered = () => {
-      while (covered.has(`${rIdx}:${cIdx}`)) {
-        const inheritedStyle = covered.get(`${rIdx}:${cIdx}`)!;
-        cellXmls.push(`<c r="${colLetter(cIdx)}${rowNum}" s="${inheritedStyle}"/>`);
-        cIdx++;
-      }
-    };
-
-    for (const cell of row.cells) {
-      flushCovered();
-
-      const span = Math.max(1, Number(cell.colSpan || 1));
-      const rSpan = Math.max(1, Number(cell.rowSpan || 1));
-      const startRef = `${colLetter(cIdx)}${rowNum}`;
-      const styleIdx = cell.s ?? STYLE.DEFAULT;
-
-      if (span > 1 || rSpan > 1) {
-        const endRef = `${colLetter(cIdx + span - 1)}${rowNum + rSpan - 1}`;
-        merges.push(`${startRef}:${endRef}`);
-        for (let dr = 1; dr < rSpan; dr++) {
-          for (let dc = 0; dc < span; dc++) {
-            covered.set(`${rIdx + dr}:${cIdx + dc}`, styleIdx);
-          }
-        }
-      } else if (!sheet.colWidths?.[cIdx]) {
-        const len = estimateDisplayWidth(cell.v);
-        computedWidths[cIdx] = Math.min(48, Math.max(computedWidths[cIdx] || 11, len + 4));
-      }
-
-      if (cell.f) {
-        const isTextFormula = typeof cell.v === 'string';
-        const valTag =
-          typeof cell.v === 'number' && Number.isFinite(cell.v)
-            ? `<v>${cell.v}</v>`
-            : isTextFormula
-              ? `<v>${xmlEsc(cell.v)}</v>`
-              : '';
-        const tAttr = isTextFormula ? ' t="str"' : ' t="n"';
-        cellXmls.push(`<c r="${startRef}" s="${styleIdx}"${tAttr}><f>${xmlEsc(cell.f)}</f>${valTag}</c>`);
-      } else if (typeof cell.v === 'number' && Number.isFinite(cell.v)) {
-        cellXmls.push(`<c r="${startRef}" s="${styleIdx}" t="n"><v>${cell.v}</v></c>`);
-      } else if (cell.v !== undefined && cell.v !== null && String(cell.v) !== '') {
-        cellXmls.push(`<c r="${startRef}" s="${styleIdx}" t="inlineStr"><is><t>${xmlEsc(cell.v)}</t></is></c>`);
-      } else {
-        cellXmls.push(`<c r="${startRef}" s="${styleIdx}"/>`);
-      }
-
-      for (let m = 1; m < span; m++) {
-        cellXmls.push(`<c r="${colLetter(cIdx + m)}${rowNum}" s="${styleIdx}"/>`);
-      }
-      cIdx += span;
-    }
-
-    flushCovered();
-    if (cIdx > maxColsSeen) maxColsSeen = cIdx;
-
-    const ht = row.height ? ` ht="${row.height}" customHeight="1"` : '';
-    return `<row r="${rowNum}"${ht}>${cellXmls.join('')}</row>`;
-  });
-
-  const maxCols = Math.max(computedWidths.length, maxColsSeen);
-
-  const colsXml =
-    maxCols > 0
-      ? `<cols>${Array.from({ length: maxCols }, (_, i) => {
-          const w = sheet.colWidths?.[i] || computedWidths[i] || 14;
-          return `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`;
-        }).join('')}</cols>`
-      : '';
-
-  const paneXml =
-    sheet.freezeRow && sheet.freezeRow > 0
-      ? `<pane ySplit="${sheet.freezeRow}" topLeftCell="A${sheet.freezeRow + 1}" activePane="bottomLeft" state="frozen"/>`
-      : '';
-
-  const gridAttr = sheet.showGridLines === false ? ' showGridLines="0"' : ' showGridLines="1"';
-  const autoFilterXml = sheet.autoFilterRef ? `<autoFilter ref="${xmlEsc(sheet.autoFilterRef)}"/>` : '';
-  const mergeXml =
-    merges.length > 0
-      ? `<mergeCells count="${merges.length}">${merges.map((ref) => `<mergeCell ref="${ref}"/>`).join('')}</mergeCells>`
-      : '';
-  const drawingXml = hasDrawing ? `<drawing r:id="rId1"/>` : '';
-
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
-  <sheetViews><sheetView workbookViewId="0"${gridAttr}>${paneXml}</sheetView></sheetViews>
-  <sheetFormatPr defaultRowHeight="26"/>
-  ${colsXml}
-  <sheetData>${rowXmls.join('')}</sheetData>
-  ${autoFilterXml}
-  ${mergeXml}
-  <pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.25" footer="0.25"/>
-  <pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/>
-  ${drawingXml}
-</worksheet>`;
-}
-
-function buildLogoDrawingXml(sheet: SheetSpec): string {
-  const logoSpan = Math.max(1, sheet.logoColSpan || 1);
-  let widthChars = 0;
-  for (let i = 0; i < logoSpan; i++) {
-    widthChars += sheet.colWidths?.[i] || 15;
+function sanitizeSheetName(raw: string, used: Set<string>): string {
+  let base = raw.replace(/[:\\/?*\[\]]/g, ' ').trim() || 'Sheet';
+  if (base.length > 31) base = base.slice(0, 31).trim();
+  let candidate = base;
+  let n = 2;
+  while (used.has(candidate.toLowerCase())) {
+    const suffix = ` ${n++}`;
+    candidate = `${base.slice(0, Math.max(1, 31 - suffix.length))}${suffix}`;
   }
-  const bannerHeightPt = (sheet.rows[0]?.height || 40) + (sheet.rows[1]?.height || 26);
-  const bannerHeightEmu = bannerHeightPt * 12700;
-  const approxWidthPx = widthChars * 7.6 + 5;
-  const approxWidthEmu = approxWidthPx * 9525;
-
-  // 64x64px logo emblem centered neatly inside the left dark-emerald box
-  const logoSizeEmu = 609600;
-  const colOff = Math.max(76200, Math.round((approxWidthEmu - logoSizeEmu) / 2));
-  const rowOff = Math.max(57150, Math.round((bannerHeightEmu - logoSizeEmu) / 2));
-
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <xdr:oneCellAnchor>
-    <xdr:from>
-      <xdr:col>0</xdr:col>
-      <xdr:colOff>${colOff}</xdr:colOff>
-      <xdr:row>0</xdr:row>
-      <xdr:rowOff>${rowOff}</xdr:rowOff>
-    </xdr:from>
-    <xdr:ext cx="${logoSizeEmu}" cy="${logoSizeEmu}"/>
-    <xdr:pic>
-      <xdr:nvPicPr>
-        <xdr:cNvPr id="1" name="Shop Logo"/>
-        <xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr>
-      </xdr:nvPicPr>
-      <xdr:blipFill>
-        <a:blip r:embed="rId1"/>
-        <a:stretch><a:fillRect/></a:stretch>
-      </xdr:blipFill>
-      <xdr:spPr>
-        <a:xfrm><a:off x="0" y="0"/><a:ext cx="${logoSizeEmu}" cy="${logoSizeEmu}"/></a:xfrm>
-        <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
-      </xdr:spPr>
-    </xdr:pic>
-    <xdr:clientData/>
-  </xdr:oneCellAnchor>
-</xdr:wsDr>`;
+  used.add(candidate.toLowerCase());
+  return candidate;
 }
 
 function makeSheetBannerRows(params: {
@@ -670,116 +662,142 @@ function makeSheetBannerRows(params: {
   ];
 }
 
-export function buildXlsxBlob(sheets: SheetSpec[], logoPngBytes?: Uint8Array): Blob {
+async function buildXlsxBlobWithExcelJs(sheets: SheetSpec[], logoBase64?: string): Promise<Blob> {
+  const ExcelJsModule = await import('exceljs');
+  const ExcelCtor = (ExcelJsModule.default || ExcelJsModule) as typeof ExcelJS;
+  const workbook = new ExcelCtor.Workbook();
+  workbook.creator = 'POS & Accounting';
+  workbook.created = new Date();
+  workbook.calcProperties = { fullCalcOnLoad: true };
+
+  const hasLogo = Boolean(logoBase64);
+  const logoImageId =
+    hasLogo && logoBase64
+      ? workbook.addImage({
+          base64: logoBase64,
+          extension: 'png',
+        })
+      : null;
+
   const usedNames = new Set<string>();
-  const normalizedSheets = sheets.map((s) => ({
-    ...s,
-    name: sanitizeSheetName(s.name, usedNames),
-  }));
 
-  const hasLogo = Boolean(logoPngBytes && logoPngBytes.length > 0);
-  const drawingOverrides: string[] = [];
-  const drawingEntries: Array<{ name: string; content: string | Uint8Array }> = [];
-
-  if (hasLogo && logoPngBytes) {
-    drawingEntries.push({
-      name: 'xl/media/logo.png',
-      content: logoPngBytes,
+  for (const sheet of sheets) {
+    const safeName = sanitizeSheetName(sheet.name, usedNames);
+    const ws = workbook.addWorksheet(safeName, {
+      views: [
+        {
+          state: sheet.freezeRow && sheet.freezeRow > 0 ? 'frozen' : 'normal',
+          ySplit: sheet.freezeRow && sheet.freezeRow > 0 ? sheet.freezeRow : 0,
+          showGridLines: sheet.showGridLines !== false,
+        },
+      ],
+      pageSetup: {
+        orientation: 'landscape',
+        paperSize: 9,
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 0,
+        margins: {
+          left: 0.35,
+          right: 0.35,
+          top: 0.45,
+          bottom: 0.45,
+          header: 0.25,
+          footer: 0.25,
+        },
+      },
     });
 
-    normalizedSheets.forEach((s, idx) => {
-      const sheetNum = idx + 1;
-      const drawingNum = idx + 1;
-      drawingOverrides.push(
-        `<Override PartName="/xl/drawings/drawing${drawingNum}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`
-      );
-      drawingEntries.push(
-        {
-          name: `xl/drawings/drawing${drawingNum}.xml`,
-          content: buildLogoDrawingXml(s),
-        },
-        {
-          name: `xl/drawings/_rels/drawing${drawingNum}.xml.rels`,
-          content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo.png"/>
-</Relationships>`,
-        },
-        {
-          name: `xl/worksheets/_rels/sheet${sheetNum}.xml.rels`,
-          content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${drawingNum}.xml"/>
-</Relationships>`,
+    // Apply column widths up front
+    if (sheet.colWidths && sheet.colWidths.length > 0) {
+      ws.columns = sheet.colWidths.map((w) => ({ width: w }));
+    }
+
+    // Track cells covered by rowSpan/colSpan so subsequent rows start at the next open column
+    const covered = new Map<string, StyleId>();
+    const merges: Array<[number, number, number, number]> = [];
+
+    sheet.rows.forEach((rowSpec, rIdx) => {
+      const rowNum = rIdx + 1;
+      const xlRow = ws.getRow(rowNum);
+      if (rowSpec.height) {
+        xlRow.height = rowSpec.height;
+      }
+
+      let cIdx = 0; // 0-based
+      const flushCovered = () => {
+        while (covered.has(`${rIdx}:${cIdx}`)) {
+          const styleId = covered.get(`${rIdx}:${cIdx}`)!;
+          const cell = xlRow.getCell(cIdx + 1);
+          cell.style = getExcelJsStyle(styleId);
+          cIdx++;
         }
-      );
+      };
+
+      for (const spec of rowSpec.cells) {
+        flushCovered();
+
+        const colNum = cIdx + 1; // 1-based
+        const span = Math.max(1, Number(spec.colSpan || 1));
+        const rSpan = Math.max(1, Number(spec.rowSpan || 1));
+        const styleId = spec.s ?? STYLE.DEFAULT;
+        const xlStyle = getExcelJsStyle(styleId);
+
+        const cell = xlRow.getCell(colNum);
+        if (spec.f) {
+          cell.value = {
+            formula: spec.f,
+            result: spec.v !== undefined && spec.v !== null ? spec.v : undefined,
+          };
+        } else if (spec.v !== undefined && spec.v !== null && spec.v !== '') {
+          cell.value = spec.v;
+        } else {
+          cell.value = null;
+        }
+        cell.style = xlStyle;
+
+        if (span > 1 || rSpan > 1) {
+          merges.push([rowNum, colNum, rowNum + rSpan - 1, colNum + span - 1]);
+          for (let dr = 0; dr < rSpan; dr++) {
+            for (let dc = 0; dc < span; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              if (dr === 0) {
+                xlRow.getCell(colNum + dc).style = xlStyle;
+              } else {
+                covered.set(`${rIdx + dr}:${cIdx + dc}`, styleId);
+              }
+            }
+          }
+        }
+        cIdx += span;
+      }
+
+      flushCovered();
+      xlRow.commit();
     });
+
+    for (const [r1, c1, r2, c2] of merges) {
+      ws.mergeCells(r1, c1, r2, c2);
+    }
+
+    if (sheet.autoFilterRef) {
+      ws.autoFilter = sheet.autoFilterRef;
+    }
+
+    // Place embedded shop logo cleanly centered inside the left dark-emerald header block
+    if (logoImageId !== null) {
+      const logoSpan = Math.max(1, sheet.logoColSpan || 1);
+      const colOffset = logoSpan >= 2 ? 0.78 : 0.24;
+      ws.addImage(logoImageId, {
+        tl: { col: colOffset, row: 0.22 },
+        ext: { width: 62, height: 62 },
+        editAs: 'oneCell',
+      });
+    }
   }
 
-  const zipFiles: Array<{ name: string; content: string | Uint8Array }> = [
-    {
-      name: '[Content_Types].xml',
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>
-  <Default Extension="xml" ContentType="application/xml"/>
-  ${hasLogo ? '<Default Extension="png" ContentType="image/png"/>' : ''}
-  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-  ${normalizedSheets
-    .map(
-      (_, idx) =>
-        `<Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
-    )
-    .join('\n  ')}
-  ${drawingOverrides.join('\n  ')}
-</Types>`,
-    },
-    {
-      name: '_rels/.rels',
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
-</Relationships>`,
-    },
-    {
-      name: 'xl/workbook.xml',
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    ${normalizedSheets
-      .map((s, idx) => `<sheet name="${xmlEsc(s.name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`)
-      .join('\n    ')}
-  </sheets>
-  <calcPr calcId="191029" fullCalcOnLoad="1"/>
-</workbook>`,
-    },
-    {
-      name: 'xl/_rels/workbook.xml.rels',
-      content: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  ${normalizedSheets
-    .map(
-      (_, idx) =>
-        `<Relationship Id="rId${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml"/>`
-    )
-    .join('\n  ')}
-  <Relationship Id="rId${normalizedSheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>`,
-    },
-    {
-      name: 'xl/styles.xml',
-      content: buildStylesXml(),
-    },
-    ...normalizedSheets.map((s, idx) => ({
-      name: `xl/worksheets/sheet${idx + 1}.xml`,
-      content: buildWorksheetXml(s, hasLogo),
-    })),
-    ...drawingEntries,
-  ];
-
-  const zipBytes = buildZipArchive(zipFiles);
-  return new Blob([zipBytes.buffer as ArrayBuffer], {
+  const buffer = await workbook.xlsx.writeBuffer();
+  return new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
 }
@@ -868,8 +886,8 @@ export async function exportFinanceWorkbookXlsx(params: FinanceExportParams): Pr
   const marginRatio = summary.totalIncome > 0 ? summary.netProfit / summary.totalIncome : 0;
   const walletTotalUsd = summary.cashNet + summary.khqrNet + summary.bankNet;
   const archivedCount = ledgerRows.filter((r) => r.isArchivedOrder).length;
-  const logoBytes = await loadShopLogoPngBytes(logoImg);
-  const hasLogo = Boolean(logoBytes && logoBytes.length > 0);
+  const logoBase64 = await loadShopLogoBase64(logoImg);
+  const hasLogo = Boolean(logoBase64);
   const shopDisplay = shopName || brandTitle;
 
   // ---- Sheet 1: Executive Summary & P&L (5-column clean horizontal row layout) ----
@@ -1620,7 +1638,7 @@ export async function exportFinanceWorkbookXlsx(params: FinanceExportParams): Pr
     });
   }
 
-  const blob = buildXlsxBlob(
+  const blob = await buildXlsxBlobWithExcelJs(
     [
       {
         name: isEn ? 'Summary_PL' : 'សង្ខេប_Summary',
@@ -1661,7 +1679,7 @@ export async function exportFinanceWorkbookXlsx(params: FinanceExportParams): Pr
         logoColSpan: 1,
       },
     ],
-    logoBytes
+    logoBase64
   );
 
   const slug = buildFileSlug(brandTitle);
@@ -1685,8 +1703,8 @@ export async function exportSalesWorkbookXlsx(params: {
   const ordStart = 5;
   const salesSheetName = isEn ? 'Sales_Orders' : 'របាយការណ៍លក់';
   const safeSalesSheetFormulaName = `'${salesSheetName.replace(/'/g, "''")}'`;
-  const logoBytes = await loadShopLogoPngBytes(logoImg);
-  const hasLogo = Boolean(logoBytes && logoBytes.length > 0);
+  const logoBase64 = await loadShopLogoBase64(logoImg);
+  const hasLogo = Boolean(logoBase64);
   const shopDisplay = shopName || brandTitle;
 
   let sumSub = 0;
@@ -1980,7 +1998,7 @@ export async function exportSalesWorkbookXlsx(params: {
     });
   }
 
-  const blob = buildXlsxBlob(
+  const blob = await buildXlsxBlobWithExcelJs(
     [
       {
         name: isEn ? 'Sales_Overview' : 'សង្ខេបការលក់',
@@ -2006,7 +2024,7 @@ export async function exportSalesWorkbookXlsx(params: {
         logoColSpan: 1,
       },
     ],
-    logoBytes
+    logoBase64
   );
 
   const slug = buildFileSlug(brandTitle);
