@@ -5327,7 +5327,8 @@ export default {
         const transformed = injectShopMetaHtml(rawHtml, db, request.url);
         const headers = new Headers(assetRes.headers);
         headers.set('Content-Type', 'text/html; charset=utf-8');
-        headers.set('Cache-Control', 'public, max-age=0, must-revalidate');
+        headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+        headers.set('Pragma', 'no-cache');
         headers.delete('Content-Length');
         return new Response(transformed, { status: assetRes.status, headers });
       } catch {

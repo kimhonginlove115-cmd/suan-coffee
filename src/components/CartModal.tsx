@@ -936,18 +936,18 @@ export function CartModal({
                       type="button"
                       onClick={() => onChangeQty(idx, -1)}
                       aria-label="បន្ថយ"
-                      className="w-7 h-7 bg-white border border-slate-200 rounded-lg flex items-center justify-center"
+                      className="w-8 h-8 bg-white border border-slate-200 rounded-lg flex items-center justify-center"
                     >
-                      <Minus className="w-3 h-3" />
+                      <Minus className="w-3.5 h-3.5" />
                     </button>
                     <span className="text-xs font-bold font-mono-num w-5 text-center">{item.qty}</span>
                     <button
                       type="button"
                       onClick={() => onChangeQty(idx, 1)}
                       aria-label="បន្ថែម"
-                      className="w-7 h-7 bg-white border border-slate-200 rounded-lg flex items-center justify-center"
+                      className="w-8 h-8 bg-white border border-slate-200 rounded-lg flex items-center justify-center"
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-3.5 h-3.5" />
                     </button>
                     <span className="font-bold text-xs font-mono-num text-[#0D4A3E] ml-1">
                       ${(item.unitPrice * item.qty).toFixed(2)}

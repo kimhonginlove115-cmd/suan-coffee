@@ -4946,7 +4946,15 @@ async function startServer() {
         const fullUrl = `${proto}://${host}${req.originalUrl}`;
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
         const withMeta = injectShopMetaHtml(transformed, fullUrl);
-        return res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(withMeta);
+        return res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+            Pragma: 'no-cache',
+            Expires: '0',
+          })
+          .end(withMeta);
       } catch (e) {
         return next(e);
       }
@@ -4962,7 +4970,15 @@ async function startServer() {
         const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https');
         const host = String(req.headers.host || '');
         const fullUrl = host ? `${proto}://${host}${req.originalUrl}` : '';
-        return res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(injectShopMetaHtml(rawHtml, fullUrl));
+        return res
+          .status(200)
+          .set({
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+            Pragma: 'no-cache',
+            Expires: '0',
+          })
+          .send(injectShopMetaHtml(rawHtml, fullUrl));
       } catch {
         return res.sendFile(indexPath);
       }

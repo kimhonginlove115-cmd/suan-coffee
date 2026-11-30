@@ -350,7 +350,13 @@ export function AdminDashboard({
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
   const [orderFilter, setOrderFilter] = useState<'All' | 'Unpaid' | OrderStatus>('All');
+  const [orderTypeFilter, setOrderTypeFilter] = useState<'all' | 'dinein' | 'delivery'>('all');
   const [orderSearch, setOrderSearch] = useState('');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [checkedPrepItems, setCheckedPrepItems] = useState<Record<string, boolean>>({});
+  const [expandedDriverOrderIds, setExpandedDriverOrderIds] = useState<Record<string, boolean>>({});
+  const [showVoiceControls, setShowVoiceControls] = useState(false);
+  const [showCompletedDrawer, setShowCompletedDrawer] = useState(false);
   const [soundPrimed, setSoundPrimed] = useState(false);
   const [voiceOrdersEnabled, setVoiceOrdersEnabled] = useState<boolean>(() => {
     try {
@@ -494,7 +500,8 @@ export function AdminDashboard({
   useEffect(() => {
     const timer = window.setInterval(() => {
       setPosClock(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-    }, 30000);
+      setNowMs(Date.now());
+    }, 20000);
     return () => {
       window.clearInterval(timer);
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
@@ -849,12 +856,16 @@ export function AdminDashboard({
     [orders, viewingReceiptOrderId]
   );
   const filteredOrders = useMemo(() => {
-    const base =
+    const statusFiltered =
       orderFilter === 'All'
         ? orders
         : orderFilter === 'Unpaid'
           ? unpaidOrders
           : orders.filter((o) => o.status === orderFilter);
+    const base =
+      orderTypeFilter === 'all'
+        ? statusFiltered
+        : statusFiltered.filter((o) => o.type === orderTypeFilter);
     const q = orderSearch.trim().toLowerCase();
     if (!q) return base;
     return base.filter((o) => {
@@ -869,7 +880,7 @@ export function AdminDashboard({
         (o.items || []).some((it) => String(it.name || '').toLowerCase().includes(q))
       );
     });
-  }, [orderFilter, orders, unpaidOrders, orderSearch]);
+  }, [orderFilter, orderTypeFilter, orders, unpaidOrders, orderSearch]);
 
   const launchChecks = [
     {
@@ -2233,6 +2244,19 @@ export function AdminDashboard({
         : `${isEn ? 'Delivery' : 'ដឹកជញ្ជូន'}${cust.distanceKm ? ` · ${cust.distanceKm} km` : ''}`;
 
     const totalCupsCount = (o.items || []).reduce((acc, it) => acc + Math.max(1, Number(it.qty) || 1), 0);
+    const checkedCount = (o.items || []).reduce(
+      (acc, _, idx) => acc + (checkedPrepItems[`${o.id}:${idx}`] ? 1 : 0),
+      0
+    );
+    const waitMinutes =
+      o.createdAt && o.status !== 'Completed'
+        ? Math.max(0, Math.floor((nowMs - o.createdAt) / 60000))
+        : null;
+    const isUrgentWait = waitMinutes !== null && waitMinutes >= 10;
+    const isWarmWait = waitMinutes !== null && waitMinutes >= 5 && waitMinutes < 10;
+    const hasAssignedDriver = Boolean(o.driverInfo?.name || o.driverInfo?.phone);
+    const showDriverEditor = Boolean(expandedDriverOrderIds[o.id]);
+
     const prevStepStatus: OrderStatus | null =
       o.status === 'Brewing'
         ? 'Pending'
@@ -2245,20 +2269,46 @@ export function AdminDashboard({
     return (
       <div
         key={o.id}
-        className="min-w-0 bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs flex flex-col"
+        className={`min-w-0 bg-white rounded-2xl border overflow-hidden shadow-xs flex flex-col ${
+          o.status === 'Pending'
+            ? 'border-amber-300/90'
+            : o.status === 'Ready'
+              ? 'border-emerald-300/90'
+              : 'border-slate-200'
+        }`}
       >
         <div className={`h-1.5 w-full ${stripeClass}`} />
         <div className={compact ? 'p-3.5 sm:p-4 space-y-3 flex-1 flex flex-col' : 'p-4 sm:p-4.5 space-y-3.5 flex-1 flex flex-col'}>
-          {/* High-Visibility Header: Table / Location Hero + Price & Payment Status */}
+          {/* High-Visibility Header: Table / Location Hero + Wait Timer + Price */}
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex items-baseline flex-wrap gap-2">
+              <div className="flex items-baseline flex-wrap gap-x-2 gap-y-0.5">
                 <span className="text-lg sm:text-xl font-extrabold text-[#0D4A3E] tracking-tight leading-tight">
                   {locationTitle}
                 </span>
                 <span className="text-xs font-semibold text-slate-500 font-mono-num tabular-nums">
-                  · {totalCupsCount} {isEn ? (totalCupsCount === 1 ? 'item' : 'items') : 'មុខ'}
+                  · {totalCupsCount} {isEn ? (totalCupsCount === 1 ? 'cup' : 'cups') : 'កែវ'}
                 </span>
+                {waitMinutes !== null && (
+                  <span
+                    className={`text-xs font-bold font-mono-num tabular-nums ${
+                      isUrgentWait
+                        ? 'text-rose-600'
+                        : isWarmWait
+                          ? 'text-amber-700'
+                          : 'text-slate-500'
+                    }`}
+                  >
+                    ·{' '}
+                    {waitMinutes === 0
+                      ? isEn
+                        ? 'Just now'
+                        : 'ទើបចូល'
+                      : isEn
+                        ? `${waitMinutes}m ago`
+                        : `រង់ចាំ ${waitMinutes} នាទី`}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-500 mt-1 truncate font-medium">
                 <span className="font-mono-num tabular-nums text-slate-700 font-semibold">{o.id}</span>
@@ -2319,7 +2369,7 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => setPreviewSlipUrl(o.paymentSlipImg || null)}
-                  className="inline-flex items-center gap-1.5 font-bold text-[#0D4A3E] bg-[#E8F2EF] hover:bg-[#d5ebe4] px-3 py-1.5 rounded-lg transition-colors min-h-[36px]"
+                  className="inline-flex items-center gap-1.5 font-bold text-[#0D4A3E] bg-[#E8F2EF] hover:bg-[#d5ebe4] px-3 py-1.5 rounded-lg transition-colors min-h-[38px]"
                 >
                   <ImageIcon className="w-3.5 h-3.5 shrink-0" />
                   <span>{isEn ? 'View Slip' : 'មើល Slip'}</span>
@@ -2328,30 +2378,66 @@ export function AdminDashboard({
             </div>
           )}
 
-          {/* Crystal-Clear Barista Prep List (Large Qty, Drink Name & Sugar/Ice Options) */}
-          <div className="border-t border-b border-slate-200/80 divide-y divide-slate-100">
-            {o.items.map((i, idx) => (
-              <div key={idx} className="py-2.5 flex items-start justify-between gap-2.5">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <span className="font-mono-num tabular-nums text-base sm:text-lg font-extrabold text-[#0D4A3E] leading-snug shrink-0 min-w-[2ch]">
-                    {i.qty}×
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm sm:text-[15px] font-bold text-slate-900 leading-snug break-words">
-                      {i.name}
-                    </p>
-                    {i.options && (
-                      <p className="mt-1 text-xs font-semibold text-amber-950 bg-amber-50 border border-amber-200/80 rounded-md px-2 py-0.5 inline-block leading-snug">
-                        {i.options}
-                      </p>
-                    )}
-                  </div>
-                </div>
-                <span className="font-mono-num tabular-nums text-xs font-semibold text-slate-500 shrink-0 pt-0.5">
-                  ${(Number(i.unitPrice || 0) * Number(i.qty || 1)).toFixed(2)}
+          {/* Interactive Tap-to-Checkoff Barista Prep List */}
+          <div className="border-t border-b border-slate-200/80 py-1">
+            {o.items.length > 1 && o.status !== 'Completed' && (
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 py-1">
+                <span>{isEn ? 'Tap drink to mark prepped:' : 'ចុចលើភេសជ្ជៈដើម្បីធីកពេលធ្វើរួច៖'}</span>
+                <span className="font-mono-num tabular-nums font-bold text-[#0D4A3E]">
+                  {checkedCount}/{o.items.length}
                 </span>
               </div>
-            ))}
+            )}
+            <div className="divide-y divide-slate-100">
+              {o.items.map((i, idx) => {
+                const prepKey = `${o.id}:${idx}`;
+                const isDone = Boolean(checkedPrepItems[prepKey]);
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() =>
+                      setCheckedPrepItems((prev) => ({ ...prev, [prepKey]: !prev[prepKey] }))
+                    }
+                    className={`w-full text-left py-2.5 px-2 -mx-2 rounded-xl min-h-[48px] flex items-start justify-between gap-2.5 transition-colors hover:bg-slate-50 active:bg-slate-100 ${
+                      isDone ? 'opacity-55' : ''
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <span
+                        className={`mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                          isDone
+                            ? 'bg-[#0D4A3E] border-[#0D4A3E] text-white'
+                            : 'border-slate-300 bg-white text-transparent'
+                        }`}
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="font-mono-num tabular-nums text-base sm:text-lg font-extrabold text-[#0D4A3E] leading-snug shrink-0 min-w-[2ch]">
+                        {i.qty}×
+                      </span>
+                      <div className="min-w-0">
+                        <p
+                          className={`text-sm sm:text-[15px] font-bold text-slate-900 leading-snug break-words ${
+                            isDone ? 'line-through' : ''
+                          }`}
+                        >
+                          {i.name}
+                        </p>
+                        {i.options && (
+                          <p className="mt-1 text-xs font-semibold text-amber-950 bg-amber-50 border border-amber-200/80 rounded-md px-2 py-0.5 inline-block leading-snug">
+                            {i.options}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    <span className="font-mono-num tabular-nums text-xs font-semibold text-slate-500 shrink-0 pt-0.5">
+                      ${(Number(i.unitPrice || 0) * Number(i.qty || 1)).toFixed(2)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {cust.addressNote && (
@@ -2361,7 +2447,7 @@ export function AdminDashboard({
           )}
 
           {o.type === 'delivery' && (
-            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-xs space-y-2.5">
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3 text-xs space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate font-semibold text-slate-700">
                   {cust.addressName || (isEn ? 'Pinned Map Location' : 'ទីតាំងលើផែនទី')}
@@ -2378,48 +2464,39 @@ export function AdminDashboard({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center">
-                <input
-                  type="text"
-                  value={dDraft.name}
-                  onChange={(e) =>
-                    setDriverDrafts((prev) => ({
-                      ...prev,
-                      [o.id]: { ...dDraft, name: e.target.value },
-                    }))
-                  }
-                  placeholder={isEn ? 'Driver name' : 'ឈ្មោះអ្នកដឹក'}
-                  className="bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#0D4A3E]"
-                />
-                <input
-                  type="tel"
-                  value={dDraft.phone}
-                  onChange={(e) =>
-                    setDriverDrafts((prev) => ({
-                      ...prev,
-                      [o.id]: { ...dDraft, phone: e.target.value },
-                    }))
-                  }
-                  placeholder={isEn ? 'Driver phone' : 'លេខអ្នកដឹក'}
-                  className="bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-mono-num outline-none focus:border-[#0D4A3E]"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleSaveDriverAssignment(o)}
-                  className="bg-[#0D4A3E] text-white px-3.5 py-2 rounded-lg text-xs font-bold shrink-0 min-h-[38px]"
-                >
-                  {isEn ? 'Assign' : 'កំណត់'}
-                </button>
-              </div>
-
-              <div className="flex gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => onOpenDriverConsole(o.id)}
-                  className="flex-1 bg-amber-400 hover:bg-amber-500 text-slate-900 font-bold py-2 rounded-lg text-xs inline-flex items-center justify-center gap-1.5 min-h-[40px]"
+                  className="flex-1 min-h-[42px] bg-amber-400 hover:bg-amber-500 text-slate-900 font-bold px-3 py-2 rounded-lg text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
-                  <Truck className="w-4 h-4" />
-                  <span>{isEn ? 'Live GPS Driver' : 'អ្នកដឹក (Live GPS)'}</span>
+                  <Truck className="w-4 h-4 shrink-0" />
+                  <span>
+                    {hasAssignedDriver
+                      ? `${o.driverInfo?.name || (isEn ? 'Driver' : 'អ្នកដឹក')}${o.driverInfo?.phone ? ` (${o.driverInfo.phone})` : ''}`
+                      : isEn
+                        ? 'Live GPS Driver'
+                        : 'អ្នកដឹក (Live GPS)'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedDriverOrderIds((prev) => ({ ...prev, [o.id]: !prev[o.id] }))
+                  }
+                  className="min-h-[42px] bg-white border border-slate-200 hover:bg-slate-100 px-3 py-2 rounded-lg text-xs font-bold text-slate-700 whitespace-nowrap"
+                >
+                  {showDriverEditor
+                    ? isEn
+                      ? 'Hide'
+                      : 'បិទ'
+                    : hasAssignedDriver
+                      ? isEn
+                        ? 'Edit'
+                        : 'កែ'
+                      : isEn
+                        ? '+ Driver'
+                        : '+ កំណត់អ្នកដឹក'}
                 </button>
                 <button
                   type="button"
@@ -2429,11 +2506,50 @@ export function AdminDashboard({
                       isEn ? 'Copied delivery driver link!' : 'Copy Link អ្នកដឹកជញ្ជូនរួចរាល់!'
                     );
                   }}
-                  className="bg-white border border-slate-200 hover:bg-slate-100 px-3 py-2 rounded-lg text-xs font-bold text-slate-700 min-h-[40px]"
+                  className="min-h-[42px] bg-white border border-slate-200 hover:bg-slate-100 px-3 py-2 rounded-lg text-xs font-bold text-slate-700"
                 >
                   Copy
                 </button>
               </div>
+
+              {showDriverEditor && (
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 items-center pt-1">
+                  <input
+                    type="text"
+                    value={dDraft.name}
+                    onChange={(e) =>
+                      setDriverDrafts((prev) => ({
+                        ...prev,
+                        [o.id]: { ...dDraft, name: e.target.value },
+                      }))
+                    }
+                    placeholder={isEn ? 'Driver name' : 'ឈ្មោះអ្នកដឹក'}
+                    className="min-h-[40px] bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs outline-none focus:border-[#0D4A3E]"
+                  />
+                  <input
+                    type="tel"
+                    value={dDraft.phone}
+                    onChange={(e) =>
+                      setDriverDrafts((prev) => ({
+                        ...prev,
+                        [o.id]: { ...dDraft, phone: e.target.value },
+                      }))
+                    }
+                    placeholder={isEn ? 'Driver phone' : 'លេខអ្នកដឹក'}
+                    className="min-h-[40px] bg-white border border-slate-200 rounded-lg px-2.5 py-2 text-xs font-mono-num outline-none focus:border-[#0D4A3E]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSaveDriverAssignment(o);
+                      setExpandedDriverOrderIds((prev) => ({ ...prev, [o.id]: false }));
+                    }}
+                    className="bg-[#0D4A3E] text-white px-3.5 py-2 rounded-lg text-xs font-bold shrink-0 min-h-[40px]"
+                  >
+                    {isEn ? 'Save' : 'រក្សាទុក'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -2463,7 +2579,7 @@ export function AdminDashboard({
 
           {/* Touch-First One-Hand Staff Action Zone */}
           <div className="mt-auto pt-2 space-y-2.5">
-            {/* Primary Workflow Step Button (>= 48px height for fast counter tapping) */}
+            {/* Primary Workflow Step Button (>= 52px height for fast counter tapping) */}
             <div className="flex items-stretch gap-2">
               {o.status === 'Pending' && (
                 <button
@@ -2472,7 +2588,7 @@ export function AdminDashboard({
                     unlockAudio();
                     onUpdateOrderStatus(o.id, 'Brewing');
                   }}
-                  className="flex-1 min-h-[48px] bg-[#0D4A3E] hover:bg-[#09352C] active:scale-[0.99] text-white text-sm font-bold px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
+                  className="flex-1 min-h-[52px] bg-[#0D4A3E] hover:bg-[#09352C] active:scale-[0.99] text-white text-sm font-bold px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
                 >
                   <Check className="w-4 h-4 shrink-0" />
                   <span>{isEn ? 'Accept & Brew' : 'ទទួលឆុងឥឡូវ'}</span>
@@ -2485,7 +2601,7 @@ export function AdminDashboard({
                     unlockAudio();
                     onUpdateOrderStatus(o.id, 'Ready');
                   }}
-                  className="flex-1 min-h-[48px] bg-amber-400 hover:bg-amber-500 active:scale-[0.99] text-slate-900 text-sm font-bold px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
+                  className="flex-1 min-h-[52px] bg-amber-400 hover:bg-amber-500 active:scale-[0.99] text-slate-900 text-sm font-bold px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
                 >
                   <Coffee className="w-4 h-4 shrink-0" />
                   <span>{isEn ? 'Mark Ready' : 'ឆុងរួចរាល់'}</span>
@@ -2498,7 +2614,7 @@ export function AdminDashboard({
                     unlockAudio();
                     onUpdateOrderStatus(o.id, 'Completed');
                   }}
-                  className="flex-1 min-h-[48px] bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-sm font-bold px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
+                  className="flex-1 min-h-[52px] bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white text-sm font-bold px-4 py-2.5 rounded-xl inline-flex items-center justify-center gap-2 transition-all whitespace-nowrap"
                 >
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>{isEn ? 'Hand Over & Done' : 'ប្រគល់រួច · បញ្ចប់'}</span>
@@ -2507,7 +2623,7 @@ export function AdminDashboard({
               {o.status === 'Completed' && (
                 <div className="flex-1 min-h-[44px] bg-slate-100 text-slate-600 text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>{isEn ? 'Completed' : 'បានបញ្ចប់រួចរាល់'}</span>
+                  <span>{isEn ? 'Completed' : 'បានប្រគល់រួចរាល់'}</span>
                 </div>
               )}
               {prevStepStatus && (
@@ -2519,7 +2635,7 @@ export function AdminDashboard({
                   }}
                   title={isEn ? 'Step back one status' : 'ត្រឡប់ជំហានមុន'}
                   aria-label={isEn ? 'Step back one status' : 'ត្រឡប់ជំហានមុន'}
-                  className="min-h-[48px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                  className="min-h-[52px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
                 >
                   <RotateCcw className="w-4 h-4 shrink-0" />
                   <span className="hidden sm:inline">{isEn ? 'Back' : 'ថយ'}</span>
@@ -2529,14 +2645,14 @@ export function AdminDashboard({
 
             {/* Prominent Cashier Payment Row when Unpaid */}
             {!o.paymentVerified && (
-              <div className="flex items-stretch gap-2">
+              <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-2">
                 <button
                   type="button"
                   onClick={async () => {
                     unlockAudio();
                     await onMarkOrderPaid(o.id);
                   }}
-                  className="flex-1 min-h-[44px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs sm:text-sm font-bold px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="flex-1 min-w-[165px] min-h-[48px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 text-xs sm:text-sm font-bold px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   <DollarSign className="w-4 h-4 shrink-0" />
                   <span>
@@ -2564,7 +2680,7 @@ export function AdminDashboard({
                       setAlertingOrderId(null);
                     }
                   }}
-                  className="min-h-[44px] bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[48px] bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold px-3.5 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <Volume2 className="w-4 h-4 shrink-0" />
                   <span>{alertingOrderId === o.id ? '...' : isEn ? 'Remind Pay' : 'ហៅគិតលុយ'}</span>
@@ -2579,7 +2695,7 @@ export function AdminDashboard({
                   type="button"
                   onClick={() => handleSpeakOrder(o)}
                   disabled={speakingOrderId === o.id}
-                  className="min-h-[40px] text-xs bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] border border-[#0D4A3E]/20 px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[44px] text-xs bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] border border-[#0D4A3E]/20 px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   title={isEn ? 'Announce table & drinks aloud' : 'ហៅលេខតុ និងឈ្មោះភេសជ្ជៈជាសំឡេង'}
                 >
                   {speakingOrderId === o.id ? (
@@ -2592,7 +2708,7 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => openOrderReceiptModal(o)}
-                  className="min-h-[40px] text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="min-h-[44px] text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <ReceiptText className="w-3.5 h-3.5 shrink-0" />
                   <span>{isEn ? 'Receipt' : 'វិក្កយបត្រ'}</span>
@@ -2600,7 +2716,7 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => printOrderReceipt(o)}
-                  className="min-h-[40px] text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                  className="min-h-[44px] text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
                   <Printer className="w-3.5 h-3.5 shrink-0" />
                   <span>Print</span>
@@ -2611,7 +2727,7 @@ export function AdminDashboard({
                     disabled={sendingTgOrderId === o.id}
                     onClick={() => handleResendOrderToTelegram(o.id)}
                     title={isEn ? 'Send receipt to Shop Telegram' : 'ផ្ញើវិក្កយបត្រទៅ Telegram ហាង'}
-                    className="min-h-[40px] text-xs bg-sky-50 hover:bg-sky-100 disabled:opacity-60 text-sky-700 px-2.5 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                    className="min-h-[44px] text-xs bg-sky-50 hover:bg-sky-100 disabled:opacity-60 text-sky-700 px-2.5 py-1.5 rounded-xl font-semibold inline-flex items-center gap-1 whitespace-nowrap"
                   >
                     {sendingTgOrderId === o.id ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2942,7 +3058,7 @@ export function AdminDashboard({
           </div>
         </header>
 
-        {/* Mobile / Tablet Horizontal Nav Strip */}
+        {/* Mobile / Tablet Secondary Horizontal Nav Strip (includes Driver quick access) */}
         <div className="lg:hidden no-print bg-white border-b border-slate-200 px-3 py-2 flex gap-1.5 overflow-x-auto hide-scrollbar">
           {navItems.map((item) => {
             const isCurrent = activeTab === item.id;
@@ -2951,7 +3067,7 @@ export function AdminDashboard({
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
+                className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
                   isCurrent
                     ? 'bg-[#0D4A3E] text-white'
                     : 'bg-slate-100 text-slate-600 hover:text-slate-900'
@@ -2971,10 +3087,23 @@ export function AdminDashboard({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={onOpenDriverPortal}
+            className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-200"
+          >
+            <Truck className="w-4 h-4 shrink-0" />
+            <span>{isEn ? 'Driver' : 'អ្នកដឹក'}</span>
+            {activeDeliveryCount > 0 && (
+              <span className="px-1 rounded bg-amber-400 text-slate-900 font-mono-num text-[10px]">
+                {activeDeliveryCount}
+              </span>
+            )}
+          </button>
         </div>
 
         {/* Main Workspace Body */}
-        <div className="max-w-[1440px] w-full mx-auto p-3 sm:p-5 lg:p-6 pb-24 space-y-4 sm:space-y-5">
+        <div className="max-w-[1440px] w-full mx-auto p-3 sm:p-5 lg:p-6 pb-28 lg:pb-8 space-y-4 sm:space-y-5">
       {!serverPersistent && !getFirebaseBase(shopSettings.firebaseUrl) && (
         <div className="no-print bg-amber-50 border border-amber-300 text-amber-950 p-3.5 rounded-xl text-xs space-y-1.5">
           <p className="font-bold">
@@ -3005,66 +3134,68 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* Pre-Launch Shop Checklist */}
-      <div className="no-print bg-white border border-slate-200 rounded-xl p-3 sm:px-4 space-y-2.5">
-        <button
-          type="button"
-          onClick={() => setShowChecklist((v) => !v)}
-          className="w-full flex items-center justify-between gap-2 text-left"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            {launchReadyCount === launchChecks.length ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            ) : (
-              <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
-            )}
-            <span className="text-xs font-bold text-slate-900 truncate">
-              {isEn
-                ? `Shop Opening Readiness: ${launchReadyCount}/${launchChecks.length} Ready`
-                : `ការត្រៀមដំណើរការក្នុងហាង៖ ${launchReadyCount}/${launchChecks.length} រួចរាល់`}
+      {/* Pre-Launch Shop Checklist (only expanded/prominent if items need setup) */}
+      {(launchReadyCount < launchChecks.length || showChecklist) && (
+        <div className="no-print bg-white border border-slate-200 rounded-xl p-3 sm:px-4 space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setShowChecklist((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 text-left"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {launchReadyCount === launchChecks.length ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+              )}
+              <span className="text-xs font-bold text-slate-900 truncate">
+                {isEn
+                  ? `Shop Opening Readiness: ${launchReadyCount}/${launchChecks.length} Ready`
+                  : `ការត្រៀមដំណើរការក្នុងហាង៖ ${launchReadyCount}/${launchChecks.length} រួចរាល់`}
+              </span>
+            </div>
+            <span className="text-[11px] font-bold text-[#0D4A3E] shrink-0">
+              {showChecklist ? (isEn ? 'Hide' : 'បិទ') : isEn ? 'Check All' : 'ពិនិត្យលម្អិត'}
             </span>
-          </div>
-          <span className="text-[11px] font-bold text-[#0D4A3E] shrink-0">
-            {showChecklist ? (isEn ? 'Hide' : 'បិទ') : isEn ? 'Check All' : 'ពិនិត្យលម្អិត'}
-          </span>
-        </button>
-        {showChecklist && (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
-            {launchChecks.map((chk) => (
-              <button
-                key={chk.id}
-                type="button"
-                onClick={() => {
-                  if (chk.id === 'open' && !chk.ok) {
-                    onUpdateShopSettings({ ...shopSettings, isOpen: true });
-                  } else {
-                    setActiveTab(chk.tab);
-                  }
-                }}
-                className={`p-2 rounded-lg border text-left text-[11px] font-semibold flex items-center justify-between gap-2 transition-colors ${
-                  chk.ok
-                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                    : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
-                }`}
-              >
-                <span className="truncate inline-flex items-center gap-1.5">
-                  {chk.ok ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  )}
-                  <span className="truncate">{chk.label}</span>
-                </span>
-                {!chk.ok && (
-                  <span className="font-bold underline shrink-0">
-                    {chk.id === 'open' ? (isEn ? 'Open' : 'បើក') : isEn ? 'Setup' : 'កំណត់'}
+          </button>
+          {showChecklist && (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+              {launchChecks.map((chk) => (
+                <button
+                  key={chk.id}
+                  type="button"
+                  onClick={() => {
+                    if (chk.id === 'open' && !chk.ok) {
+                      onUpdateShopSettings({ ...shopSettings, isOpen: true });
+                    } else {
+                      setActiveTab(chk.tab);
+                    }
+                  }}
+                  className={`p-2 rounded-lg border text-left text-[11px] font-semibold flex items-center justify-between gap-2 transition-colors ${
+                    chk.ok
+                      ? 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
+                  }`}
+                >
+                  <span className="truncate inline-flex items-center gap-1.5">
+                    {chk.ok ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    )}
+                    <span className="truncate">{chk.label}</span>
                   </span>
-                )}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+                  {!chk.ok && (
+                    <span className="font-bold underline shrink-0">
+                      {chk.id === 'open' ? (isEn ? 'Open' : 'បើក') : isEn ? 'Setup' : 'កំណត់'}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Crisp 4-Card KPI Strip */}
       <div className="no-print grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
@@ -3158,13 +3289,13 @@ export function AdminDashboard({
         >
           {/* Primary Touch-Friendly Staff Counter & Voice Control Bar */}
           <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3 shadow-xs">
-            {/* Row 1: Voice Clarity Bar + Secondary Tools Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
+            {/* Row 1: Calm Voice Quick Switch + Expandable Settings & Counter Tools */}
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={toggleSoundAlert}
-                  className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap ${
+                  className={`col-span-2 sm:col-span-1 min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
                     voiceOrdersEnabled
                       ? 'bg-[#0D4A3E] text-white hover:bg-[#09352C]'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200'
@@ -3189,13 +3320,64 @@ export function AdminDashboard({
                 <button
                   type="button"
                   onClick={() => handleTestOrderVoice()}
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                  className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                 >
                   <Play className="w-4 h-4 shrink-0" />
                   <span>{isEn ? 'Test Voice' : 'សាកសំឡេង'}</span>
                 </button>
 
-                {/* Voice Tone & Clarity Pace Selectors */}
+                <button
+                  type="button"
+                  onClick={() => setShowVoiceControls((v) => !v)}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 border whitespace-nowrap transition-colors ${
+                    showVoiceControls
+                      ? 'bg-[#E8F2EF] border-[#0D4A3E]/30 text-[#0D4A3E]'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Volume2 className="w-4 h-4 shrink-0" />
+                  <span>{isEn ? 'Voice Settings' : 'កែសំឡេង'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowCounterOpsDrawer((v) => !v)}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 border whitespace-nowrap transition-colors ${
+                    showCounterOpsDrawer
+                      ? 'bg-amber-50 border-amber-300 text-amber-900'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <Truck className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
+                    {isEn
+                      ? `Delivery & Alerts (${activeDeliveryCount})`
+                      : `ដឹកជញ្ជូន & រោទ៍ (${activeDeliveryCount})`}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowSalesReport((v) => !v)}
+                  className={`min-h-[44px] text-xs px-3 py-2 rounded-xl font-bold inline-flex items-center justify-center gap-1.5 border whitespace-nowrap transition-colors ${
+                    showSalesReport
+                      ? 'bg-[#0D4A3E] text-white border-[#0D4A3E]'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <BarChart3 className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{isEn ? 'Sales & Excel' : 'របាយការណ៍ & Excel'}</span>
+                </button>
+              </div>
+            </div>
+
+            {showVoiceControls && (
+              <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2.5">
+                <span className="text-xs font-bold text-slate-600">
+                  {isEn ? 'Speaker:' : 'សំឡេង៖'}
+                </span>
                 <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200">
                   {(
                     [
@@ -3211,7 +3393,7 @@ export function AdminDashboard({
                         handleSelectVoiceName(id);
                         handleTestOrderVoice(id, orderVoicePace);
                       }}
-                      className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                      className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
                         orderVoiceName === id
                           ? 'bg-white text-[#0D4A3E] shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -3222,6 +3404,9 @@ export function AdminDashboard({
                   ))}
                 </div>
 
+                <span className="text-xs font-bold text-slate-600 ml-1">
+                  {isEn ? 'Speed:' : 'ល្បឿន៖'}
+                </span>
                 <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200">
                   {(
                     [
@@ -3236,7 +3421,7 @@ export function AdminDashboard({
                         handleSelectVoicePace(pace);
                         handleTestOrderVoice(orderVoiceName, pace);
                       }}
-                      className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                      className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
                         orderVoicePace === pace
                           ? 'bg-white text-[#0D4A3E] shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -3247,39 +3432,7 @@ export function AdminDashboard({
                   ))}
                 </div>
               </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setShowCounterOpsDrawer((v) => !v)}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border whitespace-nowrap transition-colors ${
-                    showCounterOpsDrawer
-                      ? 'bg-amber-50 border-amber-300 text-amber-900'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                  <span>
-                    {isEn
-                      ? `Delivery & Alerts (${activeDeliveryCount})`
-                      : `ដឹកជញ្ជូន & រោទ៍ (${activeDeliveryCount})`}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowSalesReport((v) => !v)}
-                  className={`min-h-[44px] text-xs px-3 py-2 rounded-xl font-bold inline-flex items-center gap-1.5 border whitespace-nowrap transition-colors ${
-                    showSalesReport
-                      ? 'bg-[#0D4A3E] text-white border-[#0D4A3E]'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <BarChart3 className="w-4 h-4 shrink-0" />
-                  <span>{isEn ? 'Sales & Excel' : 'របាយការណ៍ & Excel'}</span>
-                </button>
-              </div>
-            </div>
+            )}
 
             {showCounterOpsDrawer && (
               <div className="pt-3 border-t border-slate-100 space-y-2.5">
@@ -3462,13 +3615,13 @@ export function AdminDashboard({
               </div>
             )}
 
-            {/* Row 2: Big Touch Status Tabs + View Mode + Search */}
+            {/* Row 2: Big Touch Status Tabs + Dine-In/Delivery Filter + View Mode + Search */}
             <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
               <div className="flex flex-wrap justify-between items-center gap-2">
-                <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+                <div className="flex gap-1.5 overflow-x-auto hide-scrollbar pb-0.5 w-full lg:w-auto min-w-0">
                   {(
                     [
-                      { id: 'All', label: isEn ? `All (${orders.length})` : `ទាំងអស់ (${orders.length})` },
+                      { id: 'All', label: isEn ? `Active Board (${orders.length})` : `ទាំងអស់ (${orders.length})` },
                       { id: 'Pending', label: isEn ? `New (${pendingCount})` : `ចូលថ្មី (${pendingCount})` },
                       { id: 'Brewing', label: isEn ? `Brewing (${brewingCount})` : `កំពុងឆុង (${brewingCount})` },
                       { id: 'Ready', label: isEn ? `Ready (${readyCount})` : `រួចរាល់ (${readyCount})` },
@@ -3476,7 +3629,7 @@ export function AdminDashboard({
                         id: 'Unpaid',
                         label: `${isEn ? 'Unpaid' : 'មិនទាន់បង់'}${unpaidOrdersCount > 0 ? ` (${unpaidOrdersCount})` : ''}`,
                       },
-                      { id: 'Completed', label: getOrderStatusText('Completed', lang) },
+                      { id: 'Completed', label: `${getOrderStatusText('Completed', lang)} (${completedOrdersCount})` },
                     ] as const
                   ).map((st) => (
                     <button
@@ -3498,12 +3651,36 @@ export function AdminDashboard({
                   ))}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
+                  {/* Quick Dine-in vs Delivery Filter */}
+                  <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200">
+                    {(
+                      [
+                        ['all', isEn ? 'All Types' : 'ទាំងពីរ'],
+                        ['dinein', isEn ? 'Table' : 'នៅហាង'],
+                        ['delivery', isEn ? 'Delivery' : 'ដឹកជញ្ជូន'],
+                      ] as const
+                    ).map(([tId, tLbl]) => (
+                      <button
+                        key={tId}
+                        type="button"
+                        onClick={() => setOrderTypeFilter(tId)}
+                        className={`min-h-[38px] px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                          orderTypeFilter === tId
+                            ? 'bg-white text-[#0D4A3E] shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {tLbl}
+                      </button>
+                    ))}
+                  </div>
+
                   <div className="inline-flex p-1 bg-slate-100 rounded-xl border border-slate-200">
                     <button
                       type="button"
                       onClick={() => setOrderViewMode('board')}
-                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                      className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                         orderViewMode === 'board'
                           ? 'bg-white text-[#0D4A3E] shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -3515,7 +3692,7 @@ export function AdminDashboard({
                     <button
                       type="button"
                       onClick={() => setOrderViewMode('grid')}
-                      className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                      className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
                         orderViewMode === 'grid'
                           ? 'bg-white text-[#0D4A3E] shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -3578,9 +3755,9 @@ export function AdminDashboard({
                     type="button"
                     onClick={() => setOrderSearch('')}
                     aria-label={isEn ? 'Clear search' : 'សម្អាត'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 flex items-center justify-center"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-600 flex items-center justify-center"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4" />
                   </button>
                 )}
               </div>
@@ -3731,6 +3908,7 @@ export function AdminDashboard({
                         rangeLabel: reportRange,
                         orders: reportOrders,
                         topItems: salesReportSummary.topItems,
+                        khrRate: Math.max(100, Number(shopSettings.khqrKhrRate) || 4100),
                       });
                       onToast(
                         isEn
@@ -3837,61 +4015,98 @@ export function AdminDashboard({
 
           {!filteredOrders.length ? (
             <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center text-slate-400 text-sm">
-              {orderSearch.trim()
+              {orderSearch.trim() || orderTypeFilter !== 'all'
                 ? isEn
-                  ? 'No orders match your search.'
+                  ? 'No orders match your filter.'
                   : 'រកមិនឃើញវិក្កយបត្រដែលត្រូវនឹងការស្វែងរកទេ'
                 : isEn
                   ? 'No orders yet'
                   : 'មិនមានការកម្ម៉ង់ទេ'}
             </div>
           ) : orderViewMode === 'board' && (orderFilter === 'All' || orderFilter === 'Unpaid') ? (
-            <div className="grid lg:grid-cols-3 gap-4 items-start">
-              {(
-                [
-                  {
-                    key: 'Pending',
-                    title: isEn ? 'New / Pending' : 'ចូលថ្មី / រង់ចាំទទួល',
-                    headerBorder: 'border-amber-300 text-amber-950',
-                    items: filteredOrders.filter((o) => o.status === 'Pending'),
-                  },
-                  {
-                    key: 'Brewing',
-                    title: isEn ? 'Brewing / Preparing' : 'កំពុងឆុង / រៀបចំ',
-                    headerBorder: 'border-sky-300 text-sky-950',
-                    items: filteredOrders.filter((o) => o.status === 'Brewing'),
-                  },
-                  {
-                    key: 'ReadyDone',
-                    title: isEn ? 'Ready & Completed' : 'រួចរាល់ & បញ្ចប់',
-                    headerBorder: 'border-emerald-300 text-emerald-950',
-                    items: filteredOrders.filter(
-                      (o) => o.status === 'Ready' || o.status === 'Completed'
-                    ),
-                  },
-                ] as const
-              ).map((col) => (
-                <div
-                  key={col.key}
-                  className="bg-slate-100/80 border border-slate-200/80 rounded-2xl p-3 space-y-3"
-                >
-                  <div className={`flex items-center justify-between px-1 pb-2 border-b ${col.headerBorder}`}>
-                    <span className="text-sm font-extrabold">{col.title}</span>
-                    <span className="font-mono-num tabular-nums text-sm font-extrabold">
-                      {col.items.length}
-                    </span>
+            <div className="space-y-4">
+              {/* 3-Column Active Barista Board (Pending -> Brewing -> Ready); collapses empty queues on Phone */}
+              <div className="grid lg:grid-cols-3 gap-4 items-start">
+                {(() => {
+                  const cols = [
+                    {
+                      key: 'Pending',
+                      title: isEn ? '1. New Orders' : '១. ចូលថ្មី · រង់ចាំទទួល',
+                      headerBorder: 'border-amber-300 text-amber-950',
+                      items: filteredOrders.filter((o) => o.status === 'Pending'),
+                    },
+                    {
+                      key: 'Brewing',
+                      title: isEn ? '2. Brewing Now' : '២. កំពុងឆុង / រៀបចំ',
+                      headerBorder: 'border-sky-300 text-sky-950',
+                      items: filteredOrders.filter((o) => o.status === 'Brewing'),
+                    },
+                    {
+                      key: 'Ready',
+                      title: isEn ? '3. Ready to Serve' : '៣. រួចរាល់ · ហៅភ្ញៀវ',
+                      headerBorder: 'border-emerald-300 text-emerald-950',
+                      items: filteredOrders.filter((o) => o.status === 'Ready'),
+                    },
+                  ] as const;
+                  const hasAnyActive = cols.some((c) => c.items.length > 0);
+                  return cols.map((col) => (
+                    <div
+                      key={col.key}
+                      className={`bg-slate-100/80 border border-slate-200/80 rounded-2xl p-3 space-y-3 ${
+                        hasAnyActive && col.items.length === 0 ? 'hidden lg:block' : ''
+                      }`}
+                    >
+                      <div className={`flex items-center justify-between px-1 pb-2 border-b ${col.headerBorder}`}>
+                        <span className="text-sm font-extrabold">{col.title}</span>
+                        <span className="font-mono-num tabular-nums text-sm font-extrabold">
+                          {col.items.length}
+                        </span>
+                      </div>
+                      {col.items.length === 0 ? (
+                        <div className="bg-white/60 border border-dashed border-slate-200 rounded-xl py-8 text-center text-xs text-slate-400">
+                          {isEn ? 'Queue empty' : 'មិនទាន់មាន'}
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          {col.items.map((ord) => renderOrderCard(ord, true))}
+                        </div>
+                      )}
+                    </div>
+                  ));
+                })()}
+              </div>
+
+              {/* Clean Collapsible Completed Drawer so finished orders never crowd active queue */}
+              {(() => {
+                const completedList = filteredOrders.filter((o) => o.status === 'Completed');
+                if (completedList.length === 0) return null;
+                return (
+                  <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setShowCompletedDrawer((v) => !v)}
+                      className="w-full min-h-[48px] px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50 transition-colors"
+                    >
+                      <span className="text-xs sm:text-sm font-bold text-slate-700 inline-flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>
+                          {isEn
+                            ? `Completed Orders (${completedList.length})`
+                            : `ការកម្ម៉ង់ដែលបានប្រគល់រួច (${completedList.length})`}
+                        </span>
+                      </span>
+                      <span className="text-xs font-bold text-[#0D4A3E] inline-flex items-center gap-1 shrink-0">
+                        <span>{showCompletedDrawer ? (isEn ? 'Hide' : 'បិទ') : isEn ? 'Show' : 'មើលទាំងអស់'}</span>
+                      </span>
+                    </button>
+                    {showCompletedDrawer && (
+                      <div className="p-4 pt-2 border-t border-slate-100 grid md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                        {completedList.map((ord) => renderOrderCard(ord, true))}
+                      </div>
+                    )}
                   </div>
-                  {col.items.length === 0 ? (
-                    <div className="bg-white/60 border border-dashed border-slate-200 rounded-xl py-8 text-center text-xs text-slate-400">
-                      {isEn ? 'Queue empty' : 'មិនទាន់មាន'}
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      {col.items.map((ord) => renderOrderCard(ord, true))}
-                    </div>
-                  )}
-                </div>
-              ))}
+                );
+              })()}
             </div>
           ) : (
             <div className="grid md:grid-cols-2 gap-4">
@@ -4295,7 +4510,7 @@ export function AdminDashboard({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     <div className="min-w-0">
                       <label className="text-[10px] font-bold text-slate-500 block mb-0.5 truncate">
                         {isEn ? 'Price ($) *' : 'តម្លៃ ($) *'}
@@ -4325,7 +4540,7 @@ export function AdminDashboard({
                         className="w-full min-w-0 px-2.5 py-2 border border-slate-200 rounded-xl text-base sm:text-xs font-mono-num"
                       />
                     </div>
-                    <div className="min-w-0">
+                    <div className="col-span-2 sm:col-span-1 min-w-0">
                       <label className="text-[10px] font-bold text-slate-500 block mb-0.5 truncate">
                         {isEn ? 'Stock Qty' : 'ស្តុក (ទុកទំនេរ=គ្មានកំណត់)'}
                       </label>
@@ -5344,8 +5559,10 @@ export function AdminDashboard({
           animate={{ opacity: 1, y: 0 }}
           exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
           transition={{ duration: 0.2 }}
-          className="max-w-2xl space-y-4"
+          className="max-w-6xl space-y-4"
         >
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+            <div className="space-y-4">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
             <h3 className="font-bold text-sm text-[#0D4A3E] border-b border-slate-100 pb-2">
               {isEn ? '1. Shop Name, Branding & Images' : '១. ប្តូរឈ្មោះហាង និង រូបភាពហាង'}
@@ -5889,6 +6106,9 @@ export function AdminDashboard({
               )}
             </div>
           </div>
+            </div>
+
+            <div className="space-y-4">
 
           <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
             <h3 className="font-bold text-sm text-[#0D4A3E] border-b border-slate-100 pb-2">
@@ -6322,13 +6542,15 @@ export function AdminDashboard({
               />
             </div>
           </div>
+            </div>
+          </div>
 
-          <div className="sticky bottom-3 z-20 pt-2">
+          <div className="sticky bottom-20 lg:bottom-3 z-20 pt-2">
             <button
               type="button"
               disabled={savingSettings}
               onClick={handleSaveAllSettings}
-              className="w-full bg-[#0D4A3E] hover:bg-[#09352C] disabled:opacity-70 text-white py-3.5 rounded-2xl text-sm font-bold shadow-xl border border-white/15"
+              className="w-full min-h-[48px] bg-[#0D4A3E] hover:bg-[#09352C] disabled:opacity-70 text-white py-3.5 rounded-2xl text-sm font-bold shadow-xl border border-white/15"
             >
               {savingSettings
                 ? isEn
@@ -6344,6 +6566,46 @@ export function AdminDashboard({
       </AnimatePresence>
         </div>
       </div>
+
+      {/* Mobile Fixed Bottom Quick Switcher for Core Staff Tabs */}
+      <nav
+        aria-label={isEn ? 'Mobile navigation' : 'ម៉ឺនុយរហ័សទូរស័ព្ទ'}
+        className="lg:hidden no-print fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 px-1.5 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
+      >
+        {(
+          [
+            { id: 'orders', label: isEn ? 'Orders' : 'ការកម្ម៉ង់', icon: <ClipboardList className="w-4 h-4 shrink-0" />, badge: pendingCount },
+            { id: 'finance', label: isEn ? 'Finance' : 'ចំណូល', icon: <Wallet className="w-4 h-4 shrink-0" /> },
+            { id: 'menu', label: isEn ? 'Menu' : 'ម៉ឺនុយ', icon: <Coffee className="w-4 h-4 shrink-0" /> },
+            { id: 'qr', label: 'QR', icon: <QrCode className="w-4 h-4 shrink-0" /> },
+            { id: 'settings', label: isEn ? 'Setup' : 'កំណត់', icon: <SlidersHorizontal className="w-4 h-4 shrink-0" /> },
+          ] as Array<{ id: AdminTab; label: string; icon: React.ReactNode; badge?: number }>
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={`mob-nav-${tab.id}`}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`relative min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-bold transition-colors ${
+                active
+                  ? 'bg-[#E8F2EF] text-[#0D4A3E]'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <span className="relative">
+                {tab.icon}
+                {typeof tab.badge === 'number' && tab.badge > 0 && (
+                  <span className="absolute -top-1.5 -right-2.5 bg-amber-400 text-slate-900 font-mono-num tabular-nums text-[9px] font-extrabold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
+                    {tab.badge}
+                  </span>
+                )}
+              </span>
+              <span className="truncate max-w-full">{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
 
       {/* Owner Receipt & Bank Slip Viewer Modal */}
       <AnimatePresence>
@@ -6361,7 +6623,7 @@ export function AdminDashboard({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={shouldReduceMotion ? undefined : { opacity: 0, scale: 0.94, y: 10 }}
               transition={{ type: 'spring', damping: 28, stiffness: 360 }}
-              className="bg-white rounded-3xl p-4 sm:p-5 max-w-md w-full space-y-3 shadow-2xl max-h-[90vh] overflow-y-auto"
+              className="bg-white rounded-3xl p-4 sm:p-5 max-w-md w-full space-y-3 shadow-2xl max-h-[90dvh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               {(() => {

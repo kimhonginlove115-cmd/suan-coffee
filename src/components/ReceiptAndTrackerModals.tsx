@@ -90,7 +90,7 @@ export function ReceiptModal({
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
             transition={{ type: 'spring', damping: 24, stiffness: 300 }}
-            className="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3 shadow-2xl text-center max-h-[90vh] overflow-y-auto"
+            className="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3 shadow-2xl text-center max-h-[90dvh] overflow-y-auto"
           >
             <motion.div
               initial={{ scale: 0.5 }}

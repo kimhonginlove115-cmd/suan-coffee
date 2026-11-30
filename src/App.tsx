@@ -2366,7 +2366,7 @@ export default function App() {
                     whileTap={shouldReduceMotion ? undefined : { scale: 0.92 }}
                     onClick={() => setLang(isEn ? 'km' : 'en')}
                     aria-label="Switch language"
-                    className="h-9 sm:min-h-[40px] px-2.5 flex items-center gap-1 rounded-xl border border-slate-200 text-slate-700 bg-white hover:bg-slate-50 text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0"
+                    className="min-h-[40px] px-2.5 flex items-center gap-1 rounded-xl border border-slate-200 text-slate-700 bg-white hover:bg-slate-50 text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0"
                   >
                     <Globe className="w-3.5 h-3.5 text-[#0D4A3E]" />
                     <span>{isEn ? 'ខ្មែរ' : 'EN'}</span>
@@ -2376,7 +2376,7 @@ export default function App() {
                     whileTap={shouldReduceMotion ? undefined : { scale: 0.9 }}
                     onClick={() => setIsTrackerOpen(true)}
                     aria-label={t.trackNav}
-                    className="relative md:hidden h-9 w-9 flex items-center justify-center rounded-xl border border-slate-200 text-[#0D4A3E] bg-[#F4F8F6] hover:bg-[#E8F2EF]"
+                    className="relative md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 text-[#0D4A3E] bg-[#F4F8F6] hover:bg-[#E8F2EF]"
                   >
                     <ReceiptText className="w-4 h-4" />
                     {activeMyOrdersCount > 0 && (
@@ -2393,7 +2393,7 @@ export default function App() {
                       else setIsPinOpen(true);
                     }}
                     aria-label={t.adminNav}
-                    className="md:hidden h-9 w-9 flex items-center justify-center rounded-xl border border-slate-200 text-slate-700 bg-white hover:bg-slate-50"
+                    className="md:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-700 bg-white hover:bg-slate-50"
                   >
                     <SlidersHorizontal className="w-4 h-4" />
                   </motion.button>
@@ -2401,7 +2401,7 @@ export default function App() {
                     type="button"
                     whileTap={shouldReduceMotion ? undefined : { scale: 0.94 }}
                     onClick={() => setIsAuthOpen(true)}
-                    className="h-9 sm:min-h-[40px] px-2.5 sm:px-4 bg-[#0D4A3E] hover:bg-[#09352C] text-white text-[11px] sm:text-xs font-bold rounded-xl flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 shadow-sm"
+                    className="min-h-[40px] px-2.5 sm:px-4 bg-[#0D4A3E] hover:bg-[#09352C] text-white text-[11px] sm:text-xs font-bold rounded-xl flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 shadow-sm"
                   >
                     <User className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                     <span className="sm:hidden">
@@ -2854,13 +2854,13 @@ export default function App() {
                         #{activeTableNum} ({isEn ? 'QR Locked' : 'ចាក់សោ QR'})
                       </span>
                     ) : (
-                      <div className="flex items-center gap-1 overflow-x-auto hide-scrollbar max-w-[70%]">
+                      <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar max-w-[72%]">
                         {Array.from({ length: Math.min(maxTableCount, 20) }, (_, idx) => idx + 1).map((tNo) => (
                           <button
                             key={`mob-t-${tNo}`}
                             type="button"
                             onClick={() => setSelectedTableNum(tNo)}
-                            className={`min-w-[30px] h-7 px-2 rounded-lg text-[11px] font-bold font-mono-num shrink-0 transition-colors ${
+                            className={`min-w-[38px] h-9 px-2.5 rounded-lg text-xs font-bold font-mono-num shrink-0 transition-colors ${
                               selectedTableNum === tNo
                                 ? 'bg-[#0D4A3E] text-white'
                                 : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -3010,7 +3010,7 @@ export default function App() {
                   ) : (
                     <motion.div
                       layout={!shouldReduceMotion}
-                      className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-5"
+                      className="grid grid-cols-2 md:grid-cols-3 2xl:grid-cols-4 gap-3 sm:gap-5"
                     >
                       <AnimatePresence mode="popLayout">
                         {filteredMenu.map((item, idx) => {
@@ -3118,7 +3118,7 @@ export default function App() {
                                       type="button"
                                       onClick={() => handleAdjustMenuItemQty(item, -1)}
                                       aria-label={isEn ? `Remove one ${displayName}` : `បន្ថយ ${displayName}`}
-                                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg hover:bg-white/15 flex items-center justify-center"
+                                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg hover:bg-white/15 flex items-center justify-center"
                                     >
                                       <Minus className="w-3.5 h-3.5" />
                                     </button>
@@ -3129,7 +3129,7 @@ export default function App() {
                                       type="button"
                                       onClick={() => handleAdjustMenuItemQty(item, 1)}
                                       aria-label={isEn ? `Add one more ${displayName}` : `បន្ថែម ${displayName}`}
-                                      className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg hover:bg-white/15 flex items-center justify-center"
+                                      className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg hover:bg-white/15 flex items-center justify-center"
                                     >
                                       <Plus className="w-3.5 h-3.5" />
                                     </button>
@@ -3155,7 +3155,7 @@ export default function App() {
                                       }
                                     }}
                                     aria-label={`${isEn ? 'Order' : 'កម្ម៉ង់'} ${displayName}`}
-                                    className="min-w-[36px] min-h-[36px] sm:min-w-[40px] sm:min-h-[40px] rounded-xl text-white bg-[#0D4A3E] hover:bg-[#09352C] flex items-center justify-center disabled:bg-slate-300 transition-all shadow-xs shrink-0"
+                                    className="min-w-[40px] min-h-[40px] sm:min-w-[42px] sm:min-h-[42px] rounded-xl text-white bg-[#0D4A3E] hover:bg-[#09352C] flex items-center justify-center disabled:bg-slate-300 transition-all shadow-xs shrink-0"
                                   >
                                     <Plus className="w-4 h-4 shrink-0" />
                                   </motion.button>

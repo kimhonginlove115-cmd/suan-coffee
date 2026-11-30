@@ -138,8 +138,7 @@ export function ItemCustomizerModal({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 30, opacity: 0 }}
             transition={{ type: 'spring', damping: 28, stiffness: 320 }}
-            className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl"
-            style={{ maxHeight: '88vh' }}
+            className="bg-white w-full max-w-md rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden shadow-2xl max-h-[90dvh]"
           >
             <div className="p-4 sm:p-5 pb-3 border-b border-slate-100 flex justify-between items-start gap-3 shrink-0">
               <div className="flex gap-3 items-center min-w-0">

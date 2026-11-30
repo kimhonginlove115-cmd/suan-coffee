@@ -44,9 +44,9 @@ function buildZipArchive(entries: Array<{ name: string; content: string }>): Uin
     const lh = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(lh.buffer);
     lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true); // version needed
+    lv.setUint16(4, 20, true);
     lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
-    lv.setUint16(8, 0, true); // compression method: STORE
+    lv.setUint16(8, 0, true); // STORE
     lv.setUint16(10, now.time, true);
     lv.setUint16(12, now.date, true);
     lv.setUint32(14, crc, true);
@@ -112,7 +112,6 @@ function buildZipArchive(entries: Array<{ name: string; content: string }>): Uin
 
 // ---- OOXML Helpers & Styles ----
 function xmlEsc(raw: unknown): string {
-  // Strip invalid XML 1.0 control characters to ensure Excel opens cleanly
   const cleaned = String(raw ?? '').replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
   return cleaned
     .replace(/&/g, '&amp;')
@@ -152,25 +151,54 @@ const STYLE = {
   BANNER_SUBTITLE: 2,
   SECTION_HEADER: 3,
   TABLE_HEADER: 4,
-  CELL_TEXT: 5,
-  CELL_TEXT_ALT: 6,
-  CELL_CENTER: 7,
-  CELL_CENTER_ALT: 8,
-  CELL_USD: 9,
-  CELL_USD_ALT: 10,
-  CELL_INCOME_USD: 11,
-  CELL_EXPENSE_USD: 12,
-  CELL_KHR: 13,
-  CELL_PERCENT: 14,
-  TOTAL_LABEL: 15,
-  TOTAL_USD: 16,
-  TOTAL_EXPENSE_USD: 17,
-  NET_PROFIT: 18,
-  NET_LOSS: 19,
-  CELL_INT: 20,
-  CELL_INT_ALT: 21,
-  TABLE_HEADER_RIGHT: 22,
-  TABLE_HEADER_CENTER: 23,
+  TABLE_HEADER_RIGHT: 5,
+  TABLE_HEADER_CENTER: 6,
+  CELL_TEXT: 7,
+  CELL_TEXT_ALT: 8,
+  CELL_TEXT_MUTED: 9,
+  CELL_CENTER: 10,
+  CELL_CENTER_ALT: 11,
+  CELL_USD: 12,
+  CELL_USD_ALT: 13,
+  CELL_INCOME_USD: 14,
+  CELL_INCOME_USD_ALT: 15,
+  CELL_EXPENSE_USD: 16,
+  CELL_EXPENSE_USD_ALT: 17,
+  CELL_KHR: 18,
+  CELL_KHR_ALT: 19,
+  CELL_PERCENT: 20,
+  CELL_PERCENT_ALT: 21,
+  CELL_INT: 22,
+  CELL_INT_ALT: 23,
+  STATUS_INCOME: 24,
+  STATUS_EXPENSE: 25,
+  STATUS_PAID: 26,
+  STATUS_UNPAID: 27,
+  STATUS_NEUTRAL: 28,
+  TOTAL_LABEL: 29,
+  TOTAL_CENTER: 30,
+  TOTAL_INT: 31,
+  TOTAL_USD: 32,
+  TOTAL_EXPENSE_USD: 33,
+  TOTAL_KHR: 34,
+  TOTAL_EXPENSE_KHR: 35,
+  TOTAL_PERCENT: 36,
+  NET_PROFIT: 37,
+  NET_PROFIT_KHR: 38,
+  NET_LOSS: 39,
+  NET_LOSS_KHR: 40,
+  KPI_LABEL_INCOME: 41,
+  KPI_LABEL_EXPENSE: 42,
+  KPI_LABEL_NET: 43,
+  KPI_LABEL_MARGIN: 44,
+  KPI_VAL_INCOME: 45,
+  KPI_VAL_EXPENSE: 46,
+  KPI_VAL_PROFIT: 47,
+  KPI_VAL_LOSS: 48,
+  KPI_VAL_MARGIN: 49,
+  KPI_VAL_INT: 50,
+  KPI_SUB_KHR: 51,
+  KPI_SUB_TEXT: 52,
 } as const;
 
 type StyleId = (typeof STYLE)[keyof typeof STYLE];
@@ -191,31 +219,42 @@ interface SheetSpec {
   name: string;
   rows: RowSpec[];
   colWidths?: number[];
-  freezeRow?: number; // 1-indexed row count above split
+  freezeRow?: number;
+  autoFilterRef?: string;
+  showGridLines?: boolean;
 }
 
 function buildStylesXml(): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="4">
-    <numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00"/>
-    <numFmt numFmtId="165" formatCode="#,##0&quot; ៛&quot;"/>
+    <numFmt numFmtId="164" formatCode="&quot;$&quot;#,##0.00;&quot;-$&quot;#,##0.00;&quot;$0.00&quot;"/>
+    <numFmt numFmtId="165" formatCode="#,##0&quot; ៛&quot;;-#,##0&quot; ៛&quot;;&quot;0 ៛&quot;"/>
     <numFmt numFmtId="166" formatCode="0.0%"/>
     <numFmt numFmtId="167" formatCode="#,##0"/>
   </numFmts>
-  <fonts count="10">
-    <font><sz val="11"/><color rgb="FF1E293B"/><name val="Calibri"/></font>
-    <font><b/><sz val="14"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
-    <font><i/><sz val="10"/><color rgb="FF334155"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><color rgb="FF0D4A3E"/><name val="Calibri"/></font>
-    <font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
-    <font><b/><sz val="10.5"/><color rgb="FF047857"/><name val="Calibri"/></font>
-    <font><b/><sz val="10.5"/><color rgb="FFDC2626"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
-    <font><b/><sz val="11.5"/><color rgb="FF065F46"/><name val="Calibri"/></font>
-    <font><b/><sz val="11.5"/><color rgb="FF991B1B"/><name val="Calibri"/></font>
+  <fonts count="19">
+    <font><sz val="10.5"/><color rgb="FF1E293B"/><name val="Arial"/></font>
+    <font><b/><sz val="15"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
+    <font><sz val="10"/><color rgb="FF1E293B"/><name val="Arial"/></font>
+    <font><b/><sz val="11.5"/><color rgb="FF0D4A3E"/><name val="Arial"/></font>
+    <font><b/><sz val="10.5"/><color rgb="FFFFFFFF"/><name val="Arial"/></font>
+    <font><b/><sz val="10.5"/><color rgb="FF047857"/><name val="Arial"/></font>
+    <font><b/><sz val="10.5"/><color rgb="FFDC2626"/><name val="Arial"/></font>
+    <font><b/><sz val="10.5"/><color rgb="FF0F172A"/><name val="Arial"/></font>
+    <font><b/><sz val="11.5"/><color rgb="FF065F46"/><name val="Arial"/></font>
+    <font><b/><sz val="11.5"/><color rgb="FF991B1B"/><name val="Arial"/></font>
+    <font><b/><sz val="9.5"/><color rgb="FF475569"/><name val="Arial"/></font>
+    <font><b/><sz val="14"/><color rgb="FF047857"/><name val="Arial"/></font>
+    <font><b/><sz val="14"/><color rgb="FFDC2626"/><name val="Arial"/></font>
+    <font><b/><sz val="14"/><color rgb="FF065F46"/><name val="Arial"/></font>
+    <font><b/><sz val="14"/><color rgb="FF991B1B"/><name val="Arial"/></font>
+    <font><b/><sz val="14"/><color rgb="FF0D4A3E"/><name val="Arial"/></font>
+    <font><sz val="9.5"/><color rgb="FF475569"/><name val="Arial"/></font>
+    <font><b/><sz val="10"/><color rgb="FF92400E"/><name val="Arial"/></font>
+    <font><sz val="10"/><color rgb="FF64748B"/><name val="Arial"/></font>
   </fonts>
-  <fills count="10">
+  <fills count="12">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF0D4A3E"/></patternFill></fill>
@@ -226,53 +265,108 @@ function buildStylesXml(): string {
     <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFD1FAE5"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
   </fills>
-  <borders count="4">
+  <borders count="9">
     <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFE2E8F0"/></left>
+      <right style="thin"><color rgb="FFE2E8F0"/></right>
+      <top style="thin"><color rgb="FFE2E8F0"/></top>
+      <bottom style="thin"><color rgb="FFE2E8F0"/></bottom>
+    </border>
     <border>
       <left style="thin"><color rgb="FFCBD5E1"/></left>
       <right style="thin"><color rgb="FFCBD5E1"/></right>
-      <top style="thin"><color rgb="FFCBD5E1"/></top>
-      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
-    </border>
-    <border>
-      <left style="thin"><color rgb="FF94A3B8"/></left>
-      <right style="thin"><color rgb="FF94A3B8"/></right>
       <top style="medium"><color rgb="FF0D4A3E"/></top>
       <bottom style="double"><color rgb="FF0D4A3E"/></bottom>
     </border>
     <border>
       <bottom style="medium"><color rgb="FF0D4A3E"/></bottom>
     </border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="medium"><color rgb="FF0D4A3E"/></top>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="medium"><color rgb="FFDC2626"/></top>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="medium"><color rgb="FF047857"/></top>
+    </border>
   </borders>
   <cellStyleXfs count="1">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
   </cellStyleXfs>
-  <cellXfs count="24">
+  <cellXfs count="53">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="3" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="3" fillId="3" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="3" borderId="3" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1" indent="1"/></xf>
     <xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="18" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="0" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="164" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="5" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="6" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="6" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="6" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="7" fillId="7" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="3" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="6" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="8" fillId="8" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="164" fontId="9" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="167" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
     <xf numFmtId="167" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="4" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="8" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="17" fillId="10" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="11" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="7" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="7" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="167" fontId="7" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="3" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="6" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="3" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="6" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="7" fillId="7" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="8" fillId="8" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="8" fillId="8" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="9" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="9" fillId="9" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="10" fillId="5" borderId="8" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="10" fillId="6" borderId="7" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="10" fillId="3" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="10" fillId="4" borderId="4" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="11" fillId="5" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="12" fillId="6" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="13" fillId="8" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="14" fillId="9" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="15" fillId="4" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="167" fontId="15" fillId="4" borderId="5" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="16" fillId="4" borderId="6" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="16" fillId="4" borderId="6" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`;
@@ -283,9 +377,8 @@ function estimateDisplayWidth(val: unknown): number {
   if (!s) return 0;
   let w = 0;
   for (const ch of s) {
-    // Khmer & CJK glyphs take slightly wider cell space in Excel
     const code = ch.charCodeAt(0);
-    w += code >= 0x1780 && code <= 0x17ff ? 1.35 : code > 0xff ? 1.5 : 1.0;
+    w += code >= 0x1780 && code <= 0x17ff ? 1.55 : code > 0xff ? 1.5 : 1.05;
   }
   return Math.ceil(w);
 }
@@ -309,12 +402,19 @@ function buildWorksheetXml(sheet: SheetSpec): string {
         merges.push(`${startRef}:${endRef}`);
       } else if (!sheet.colWidths?.[cIdx]) {
         const len = estimateDisplayWidth(cell.v);
-        computedWidths[cIdx] = Math.min(44, Math.max(computedWidths[cIdx] || 10, len + 3));
+        computedWidths[cIdx] = Math.min(48, Math.max(computedWidths[cIdx] || 11, len + 4));
       }
 
       if (cell.f) {
-        const valTag = typeof cell.v === 'number' && Number.isFinite(cell.v) ? `<v>${cell.v}</v>` : '';
-        cellXmls.push(`<c r="${startRef}" s="${styleIdx}" t="n"><f>${xmlEsc(cell.f)}</f>${valTag}</c>`);
+        const isTextFormula = typeof cell.v === 'string';
+        const valTag =
+          typeof cell.v === 'number' && Number.isFinite(cell.v)
+            ? `<v>${cell.v}</v>`
+            : isTextFormula
+              ? `<v>${xmlEsc(cell.v)}</v>`
+              : '';
+        const tAttr = isTextFormula ? ' t="str"' : ' t="n"';
+        cellXmls.push(`<c r="${startRef}" s="${styleIdx}"${tAttr}><f>${xmlEsc(cell.f)}</f>${valTag}</c>`);
       } else if (typeof cell.v === 'number' && Number.isFinite(cell.v)) {
         cellXmls.push(`<c r="${startRef}" s="${styleIdx}" t="n"><v>${cell.v}</v></c>`);
       } else if (cell.v !== undefined && cell.v !== null && String(cell.v) !== '') {
@@ -323,7 +423,6 @@ function buildWorksheetXml(sheet: SheetSpec): string {
         cellXmls.push(`<c r="${startRef}" s="${styleIdx}"/>`);
       }
 
-      // Emit empty styled placeholder cells for merged spans so borders/fills stay continuous
       for (let m = 1; m < span; m++) {
         cellXmls.push(`<c r="${colLetter(cIdx + m)}${rowNum}" s="${styleIdx}"/>`);
       }
@@ -352,6 +451,8 @@ function buildWorksheetXml(sheet: SheetSpec): string {
       ? `<pane ySplit="${sheet.freezeRow}" topLeftCell="A${sheet.freezeRow + 1}" activePane="bottomLeft" state="frozen"/>`
       : '';
 
+  const gridAttr = sheet.showGridLines === false ? ' showGridLines="0"' : ' showGridLines="1"';
+  const autoFilterXml = sheet.autoFilterRef ? `<autoFilter ref="${xmlEsc(sheet.autoFilterRef)}"/>` : '';
   const mergeXml =
     merges.length > 0
       ? `<mergeCells count="${merges.length}">${merges.map((ref) => `<mergeCell ref="${ref}"/>`).join('')}</mergeCells>`
@@ -360,12 +461,13 @@ function buildWorksheetXml(sheet: SheetSpec): string {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>
-  <sheetViews><sheetView workbookViewId="0">${paneXml}</sheetView></sheetViews>
-  <sheetFormatPr defaultRowHeight="21"/>
+  <sheetViews><sheetView workbookViewId="0"${gridAttr}>${paneXml}</sheetView></sheetViews>
+  <sheetFormatPr defaultRowHeight="24"/>
   ${colsXml}
   <sheetData>${rowXmls.join('')}</sheetData>
+  ${autoFilterXml}
   ${mergeXml}
-  <pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>
+  <pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.25" footer="0.25"/>
   <pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/>
 </worksheet>`;
 }
@@ -407,10 +509,7 @@ export function buildXlsxBlob(sheets: SheetSpec[]): Blob {
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
     ${normalizedSheets
-      .map(
-        (s, idx) =>
-          `<sheet name="${xmlEsc(s.name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`
-      )
+      .map((s, idx) => `<sheet name="${xmlEsc(s.name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>`)
       .join('\n    ')}
   </sheets>
   <calcPr calcId="191029" fullCalcOnLoad="1"/>
@@ -524,205 +623,333 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
   const isEn = lang === 'en';
   const generatedStr = new Date().toLocaleString();
   const rate = Math.max(100, Number(khrRate) || 4100);
+  const marginRatio = summary.totalIncome > 0 ? summary.netProfit / summary.totalIncome : 0;
+  const walletTotalUsd = summary.cashNet + summary.khqrNet + summary.bankNet;
+  const archivedCount = ledgerRows.filter((r) => r.isArchivedOrder).length;
 
-  // ---- Sheet 1: Summary & P&L ----
+  // ---- Sheet 1: Executive Summary & P&L ----
   const summaryRows: RowSpec[] = [
+    // Row 1
     {
-      height: 34,
+      height: 38,
       cells: [
         {
-          v: `${shopName || brandTitle} — ${isEn ? 'Income, Expense & Profit Report' : 'របាយការណ៍ចំណូល ចំណាយ និងប្រាក់ចំណេញ'}`,
+          v: `${shopName || brandTitle} — ${isEn ? 'Financial Report & Profit Statement' : 'របាយការណ៍ហិរញ្ញវត្ថុ ចំណូល ចំណាយ & ចំណេញសុទ្ធ'}`,
           s: STYLE.BANNER_TITLE,
           colSpan: 4,
         },
       ],
     },
+    // Row 2
     {
-      height: 22,
+      height: 24,
       cells: [
         {
-          v: `${isEn ? 'Period' : 'រយៈពេល'}: ${periodLabel}   |   ${isEn ? 'Rate' : 'អត្រាប្តូរប្រាក់'}: $1 = ${rate.toLocaleString()} ៛   |   ${isEn ? 'Generated' : 'ទាញយកនៅ'}: ${generatedStr}`,
+          v: `${isEn ? 'Period' : 'រយៈពេល'}: ${periodLabel}   ·   ${isEn ? 'Rate' : 'អត្រាប្តូរប្រាក់'}: $1 = ${rate.toLocaleString()} ៛   ·   ${isEn ? 'Generated' : 'ទាញយកនៅ'}: ${generatedStr}`,
           s: STYLE.BANNER_SUBTITLE,
           colSpan: 4,
         },
       ],
     },
-    { height: 10, cells: [] },
+    // Row 3
+    { height: 12, cells: [] },
+    // Row 4: KPI Strip Labels
     {
-      height: 24,
+      height: 22,
+      cells: [
+        { v: isEn ? 'TOTAL INCOME' : 'ចំណូលសរុប (INCOME)', s: STYLE.KPI_LABEL_INCOME },
+        { v: isEn ? 'TOTAL EXPENSES' : 'ចំណាយសរុប (EXPENSES)', s: STYLE.KPI_LABEL_EXPENSE },
+        { v: isEn ? 'NET PROFIT / LOSS' : 'ចំណេញ / ខាតសុទ្ធ (NET)', s: STYLE.KPI_LABEL_NET },
+        { v: isEn ? 'NET MARGIN %' : 'អត្រាចំណេញសុទ្ធ (%)', s: STYLE.KPI_LABEL_MARGIN },
+      ],
+    },
+    // Row 5: KPI Main Figures (live formulas referencing P&L rows 12, 13, 14)
+    {
+      height: 34,
+      cells: [
+        { f: 'B12', v: Number(summary.totalIncome.toFixed(2)), s: STYLE.KPI_VAL_INCOME },
+        { f: 'B13', v: Number(summary.totalExpense.toFixed(2)), s: STYLE.KPI_VAL_EXPENSE },
+        {
+          f: 'B14',
+          v: Number(summary.netProfit.toFixed(2)),
+          s: summary.netProfit >= 0 ? STYLE.KPI_VAL_PROFIT : STYLE.KPI_VAL_LOSS,
+        },
+        { f: 'IF(B12>0,B14/B12,0)', v: Number(marginRatio.toFixed(4)), s: STYLE.KPI_VAL_MARGIN },
+      ],
+    },
+    // Row 6: KPI Sub-metrics in KHR / Status
+    {
+      height: 22,
+      cells: [
+        { f: 'C12', v: Math.round(summary.totalIncome * rate), s: STYLE.KPI_SUB_KHR },
+        { f: 'C13', v: Math.round(summary.totalExpense * rate), s: STYLE.KPI_SUB_KHR },
+        { f: 'C14', v: Math.round(summary.netProfit * rate), s: STYLE.KPI_SUB_KHR },
+        {
+          v:
+            summary.netProfit >= 0
+              ? isEn
+                ? `${ledgerRows.length} transactions · Healthy`
+                : `${ledgerRows.length} ប្រតិបត្តិការ · ចំណេញល្អ`
+              : isEn
+                ? `${ledgerRows.length} transactions · Deficit`
+                : `${ledgerRows.length} ប្រតិបត្តិការ · ត្រូវប្រយ័ត្ន`,
+          s: STYLE.KPI_SUB_TEXT,
+        },
+      ],
+    },
+    // Row 7
+    { height: 14, cells: [] },
+    // Row 8: Section 1 Header
+    {
+      height: 28,
       cells: [
         {
-          v: isEn ? '1. Profit & Loss Overview (P&L)' : '១. សង្ខេបចំណូល ចំណាយ & ចំណេញសុទ្ធ',
+          v: isEn ? '1. Profit & Loss Overview (P&L)' : '១. របាយការណ៍លទ្ធផលចំណូល ចំណាយ & ចំណេញសុទ្ធ',
           s: STYLE.SECTION_HEADER,
           colSpan: 4,
         },
       ],
     },
+    // Row 9: Table Header
     {
-      height: 24,
+      height: 26,
       cells: [
-        { v: isEn ? 'Item' : 'បរិយាយ', s: STYLE.TABLE_HEADER },
+        { v: isEn ? 'Line Item' : 'បរិយាយមុខចំណូល-ចំណាយ', s: STYLE.TABLE_HEADER },
         { v: isEn ? 'Amount (USD)' : 'ទឹកប្រាក់ (USD)', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Amount (KHR)' : 'ទឹកប្រាក់ (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
-        { v: isEn ? 'Notes / Status' : 'សម្គាល់', s: STYLE.TABLE_HEADER },
+        { v: isEn ? 'Notes / Breakdown' : 'សម្គាល់ & ព័ត៌មានលម្អិត', s: STYLE.TABLE_HEADER },
       ],
     },
+    // Row 10: Order Sales
     {
-      height: 22,
+      height: 25,
       cells: [
-        { v: isEn ? 'Order Sales Revenue (System Orders)' : 'ចំណូលពីការលក់ (Orders ក្នុងប្រព័ន្ធ)', s: STYLE.CELL_TEXT },
-        { v: summary.orderIncome, s: STYLE.CELL_USD },
-        { v: Math.round(summary.orderIncome * rate), s: STYLE.CELL_KHR },
+        { v: isEn ? 'Order Sales Revenue (POS & Online)' : 'ចំណូលពីការលក់ (Orders ក្នុងប្រព័ន្ធ)', s: STYLE.CELL_TEXT },
+        { v: Number(summary.orderIncome.toFixed(2)), s: STYLE.CELL_INCOME_USD },
+        { f: `ROUND(B10*${rate},0)`, v: Math.round(summary.orderIncome * rate), s: STYLE.CELL_KHR },
         {
           v: params.includeOrders
-            ? `${orders.length + ledgerRows.filter((r) => r.isArchivedOrder).length} ${isEn ? 'orders' : 'វិក្កយបត្រ'}${params.verifiedOrdersOnly ? (isEn ? ' (Verified Paid Only)' : ' (តែទូទាត់រួច)') : ''}`
+            ? `${orders.length + archivedCount} ${isEn ? 'orders' : 'វិក្កយបត្រ'}${params.verifiedOrdersOnly ? (isEn ? ' (Verified Paid Only)' : ' (តែទូទាត់រួច)') : ''}`
             : isEn
               ? 'Excluded by filter'
               : 'បានបិទមិនរាប់បញ្ចូល',
-          s: STYLE.CELL_TEXT,
+          s: STYLE.CELL_TEXT_MUTED,
         },
       ],
     },
+    // Row 11: Additional Manual Income
     {
-      height: 22,
+      height: 25,
       cells: [
-        { v: isEn ? 'Additional Manual Income' : 'ចំណូលបន្ថែមផ្សេងទៀត (Manual)', s: STYLE.CELL_TEXT_ALT },
-        { v: summary.manualIncome, s: STYLE.CELL_USD_ALT },
-        { v: Math.round(summary.manualIncome * rate), s: STYLE.CELL_KHR },
-        { v: isEn ? 'Walk-in, catering, other income' : 'លក់ផ្ទាល់ក្រៅប្រព័ន្ធ ឬចំណូលផ្សេងៗ', s: STYLE.CELL_TEXT_ALT },
+        { v: isEn ? 'Additional Manual Income' : 'ចំណូលបន្ថែមផ្សេងទៀត (កត់ត្រាដៃ)', s: STYLE.CELL_TEXT_ALT },
+        { v: Number(summary.manualIncome.toFixed(2)), s: STYLE.CELL_INCOME_USD_ALT },
+        { f: `ROUND(B11*${rate},0)`, v: Math.round(summary.manualIncome * rate), s: STYLE.CELL_KHR_ALT },
+        { v: isEn ? 'Walk-in, catering & other income' : 'លក់ផ្ទាល់នៅហាង កម្ម៉ង់ពិសេស ឬចំណូលផ្សេងៗ', s: STYLE.CELL_TEXT_MUTED },
       ],
     },
+    // Row 12: Total Income
     {
-      height: 24,
+      height: 26,
       cells: [
         { v: isEn ? 'Total Income' : 'ចំណូលសរុប (Total Income)', s: STYLE.TOTAL_LABEL },
-        { f: 'B6+B7', v: summary.totalIncome, s: STYLE.TOTAL_USD },
-        { f: 'C6+C7', v: Math.round(summary.totalIncome * rate), s: STYLE.CELL_KHR },
-        { v: '+', s: STYLE.TOTAL_LABEL },
+        { f: 'B10+B11', v: Number(summary.totalIncome.toFixed(2)), s: STYLE.TOTAL_USD },
+        { f: 'C10+C11', v: Math.round(summary.totalIncome * rate), s: STYLE.TOTAL_KHR },
+        { v: isEn ? '100% Gross Revenue' : 'ប្រភពចំណូលសរុប (+)', s: STYLE.TOTAL_CENTER },
       ],
     },
+    // Row 13: Total Expenses
     {
-      height: 24,
+      height: 26,
       cells: [
         { v: isEn ? 'Total Expenses' : 'ចំណាយសរុប (Total Expenses)', s: STYLE.TOTAL_LABEL },
-        { v: summary.totalExpense, s: STYLE.TOTAL_EXPENSE_USD },
-        { v: Math.round(summary.totalExpense * rate), s: STYLE.CELL_KHR },
-        { v: '-', s: STYLE.TOTAL_LABEL },
+        { v: Number(summary.totalExpense.toFixed(2)), s: STYLE.TOTAL_EXPENSE_USD },
+        { f: `ROUND(B13*${rate},0)`, v: Math.round(summary.totalExpense * rate), s: STYLE.TOTAL_EXPENSE_KHR },
+        {
+          v: `${expenseCategories.length} ${isEn ? 'expense categories' : 'ក្រុមចំណាយ'}`,
+          s: STYLE.TOTAL_CENTER,
+        },
       ],
     },
+    // Row 14: Net Profit
     {
-      height: 28,
+      height: 30,
       cells: [
         { v: isEn ? 'Net Profit / (Loss)' : 'ប្រាក់ចំណេញ / ខាតសុទ្ធ (Net Profit)', s: STYLE.TOTAL_LABEL },
         {
-          f: 'B8-B9',
-          v: summary.netProfit,
+          f: 'B12-B13',
+          v: Number(summary.netProfit.toFixed(2)),
           s: summary.netProfit >= 0 ? STYLE.NET_PROFIT : STYLE.NET_LOSS,
         },
         {
-          f: 'C8-C9',
+          f: 'C12-C13',
           v: Math.round(summary.netProfit * rate),
-          s: summary.netProfit >= 0 ? STYLE.NET_PROFIT : STYLE.NET_LOSS,
+          s: summary.netProfit >= 0 ? STYLE.NET_PROFIT_KHR : STYLE.NET_LOSS_KHR,
         },
         {
           v:
             summary.netProfit >= 0
-              ? `${isEn ? 'Profit' : 'ចំណេញ'} (${summary.marginPercent.toFixed(1)}%)`
-              : `${isEn ? 'Loss' : 'ខាត'} (${summary.marginPercent.toFixed(1)}%)`,
-          s: summary.netProfit >= 0 ? STYLE.CELL_INCOME_USD : STYLE.CELL_EXPENSE_USD,
+              ? `${isEn ? 'PROFIT' : 'ចំណេញ'} (${summary.marginPercent.toFixed(1)}%)`
+              : `${isEn ? 'LOSS' : 'ខាត'} (${summary.marginPercent.toFixed(1)}%)`,
+          s: summary.netProfit >= 0 ? STYLE.STATUS_PAID : STYLE.STATUS_EXPENSE,
         },
       ],
     },
+    // Row 15
     { height: 14, cells: [] },
+    // Row 16: Section 2 Header
     {
-      height: 24,
+      height: 28,
       cells: [
         {
-          v: isEn ? '2. Net Cashflow by Payment Method' : '២. សមតុល្យសាច់ប្រាក់តាមវិធីទូទាត់',
+          v: isEn ? '2. Net Cashflow by Payment Account' : '២. សមតុល្យសាច់ប្រាក់សុទ្ធតាមគណនីទូទាត់',
           s: STYLE.SECTION_HEADER,
           colSpan: 4,
         },
       ],
     },
+    // Row 17: Section 2 Header Row
     {
-      height: 24,
+      height: 26,
       cells: [
         { v: isEn ? 'Payment Method' : 'វិធីទូទាត់', s: STYLE.TABLE_HEADER },
         { v: isEn ? 'Net Balance (USD)' : 'សមតុល្យសុទ្ធ (USD)', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Net Balance (KHR)' : 'សមតុល្យសុទ្ធ (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
-        { v: isEn ? 'Account Type' : 'ប្រភេទគណនី', s: STYLE.TABLE_HEADER },
+        { v: isEn ? 'Account Description' : 'ប្រភេទកាបូប / គណនី', s: STYLE.TABLE_HEADER },
       ],
     },
+    // Row 18: Cash
     {
-      height: 22,
+      height: 24,
       cells: [
-        { v: 'Cash', s: STYLE.CELL_TEXT },
-        { v: summary.cashNet, s: summary.cashNet >= 0 ? STYLE.CELL_INCOME_USD : STYLE.CELL_EXPENSE_USD },
-        { v: Math.round(summary.cashNet * rate), s: STYLE.CELL_KHR },
-        { v: isEn ? 'Cash Drawer' : 'ប្រអប់សាច់ប្រាក់ផ្ទាល់', s: STYLE.CELL_TEXT },
+        { v: isEn ? 'Cash' : 'សាច់ប្រាក់ (Cash)', s: STYLE.CELL_TEXT },
+        { v: Number(summary.cashNet.toFixed(2)), s: summary.cashNet >= 0 ? STYLE.CELL_INCOME_USD : STYLE.CELL_EXPENSE_USD },
+        { f: `ROUND(B18*${rate},0)`, v: Math.round(summary.cashNet * rate), s: STYLE.CELL_KHR },
+        { v: isEn ? 'Physical Cash Drawer' : 'ប្រអប់សាច់ប្រាក់ផ្ទាល់នៅបញ្ជរ', s: STYLE.CELL_TEXT_MUTED },
       ],
     },
+    // Row 19: KHQR
     {
-      height: 22,
+      height: 24,
       cells: [
         { v: 'KHQR / ABA', s: STYLE.CELL_TEXT_ALT },
-        { v: summary.khqrNet, s: summary.khqrNet >= 0 ? STYLE.CELL_INCOME_USD : STYLE.CELL_EXPENSE_USD },
-        { v: Math.round(summary.khqrNet * rate), s: STYLE.CELL_KHR },
-        { v: isEn ? 'ABA / Bakong QR' : 'គណនី KHQR / ABA', s: STYLE.CELL_TEXT_ALT },
+        { v: Number(summary.khqrNet.toFixed(2)), s: summary.khqrNet >= 0 ? STYLE.CELL_INCOME_USD_ALT : STYLE.CELL_EXPENSE_USD_ALT },
+        { f: `ROUND(B19*${rate},0)`, v: Math.round(summary.khqrNet * rate), s: STYLE.CELL_KHR_ALT },
+        { v: isEn ? 'ABA / Bakong QR Account' : 'គណនីធនាគារ ABA / Bakong KHQR', s: STYLE.CELL_TEXT_MUTED },
       ],
     },
+    // Row 20: Bank Transfer
     {
-      height: 22,
+      height: 24,
       cells: [
-        { v: 'Bank Transfer', s: STYLE.CELL_TEXT },
-        { v: summary.bankNet, s: summary.bankNet >= 0 ? STYLE.CELL_INCOME_USD : STYLE.CELL_EXPENSE_USD },
-        { v: Math.round(summary.bankNet * rate), s: STYLE.CELL_KHR },
-        { v: isEn ? 'Other Bank Transfer' : 'ផ្ទេរប្រាក់តាមធនាគារផ្សេងៗ', s: STYLE.CELL_TEXT },
+        { v: isEn ? 'Bank Transfer' : 'ធនាគារផ្សេងទៀត (Bank)', s: STYLE.CELL_TEXT },
+        { v: Number(summary.bankNet.toFixed(2)), s: summary.bankNet >= 0 ? STYLE.CELL_INCOME_USD : STYLE.CELL_EXPENSE_USD },
+        { f: `ROUND(B20*${rate},0)`, v: Math.round(summary.bankNet * rate), s: STYLE.CELL_KHR },
+        { v: isEn ? 'Other Bank Transfers' : 'ផ្ទេរប្រាក់តាមធនាគារផ្សេងៗ', s: STYLE.CELL_TEXT_MUTED },
+      ],
+    },
+    // Row 21: Wallet Total
+    {
+      height: 26,
+      cells: [
+        { v: isEn ? 'Total Across All Wallets' : 'សមតុល្យសរុបគ្រប់គណនី', s: STYLE.TOTAL_LABEL },
+        {
+          f: 'SUM(B18:B20)',
+          v: Number(walletTotalUsd.toFixed(2)),
+          s: walletTotalUsd >= 0 ? STYLE.NET_PROFIT : STYLE.NET_LOSS,
+        },
+        {
+          f: 'SUM(C18:C20)',
+          v: Math.round(walletTotalUsd * rate),
+          s: walletTotalUsd >= 0 ? STYLE.NET_PROFIT_KHR : STYLE.NET_LOSS_KHR,
+        },
+        { v: isEn ? 'Reconciled with Net Profit' : 'ផ្ទៀងផ្ទាត់ស្មើនឹងចំណេញ/ខាតសុទ្ធ', s: STYLE.TOTAL_CENTER },
       ],
     },
   ];
 
+  // Add Section 3: Top Expense Categories Preview on Sheet 1
+  if (expenseCategories.length > 0) {
+    summaryRows.push({ height: 14, cells: [] });
+    summaryRows.push({
+      height: 28,
+      cells: [
+        {
+          v: isEn ? '3. Top Expense Categories' : '៣. ក្រុមចំណាយសំខាន់ៗប្រចាំគ្រា',
+          s: STYLE.SECTION_HEADER,
+          colSpan: 4,
+        },
+      ],
+    });
+    summaryRows.push({
+      height: 26,
+      cells: [
+        { v: isEn ? 'Expense Category' : 'ក្រុមចំណាយ', s: STYLE.TABLE_HEADER },
+        { v: isEn ? 'Total (USD)' : 'សរុប (USD)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Total (KHR)' : 'សរុប (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Share of Expenses' : 'ភាគរយនៃចំណាយ (%)', s: STYLE.TABLE_HEADER_RIGHT },
+      ],
+    });
+    const topExpStartRow = summaryRows.length + 1;
+    expenseCategories.slice(0, 6).forEach((cat, idx) => {
+      const isAlt = idx % 2 === 1;
+      const rNum = topExpStartRow + idx;
+      summaryRows.push({
+        height: 24,
+        cells: [
+          { v: `${cat.category} (${cat.count}x)`, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
+          { v: Number(cat.total.toFixed(2)), s: isAlt ? STYLE.CELL_EXPENSE_USD_ALT : STYLE.CELL_EXPENSE_USD },
+          { f: `ROUND(B${rNum}*${rate},0)`, v: Math.round(cat.total * rate), s: isAlt ? STYLE.CELL_KHR_ALT : STYLE.CELL_KHR },
+          {
+            f: `IF(B$13>0,B${rNum}/B$13,0)`,
+            v: summary.totalExpense > 0 ? Number((cat.total / summary.totalExpense).toFixed(4)) : 0,
+            s: isAlt ? STYLE.CELL_PERCENT_ALT : STYLE.CELL_PERCENT,
+          },
+        ],
+      });
+    });
+  }
+
   // ---- Sheet 2: Detailed Cashflow Ledger ----
-  // Chronological ascending for running balance calculation in Excel, or same order as UI (newest/oldest)
   const chronoRows = [...ledgerRows].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
   let running = 0;
-  const ledgerHeaderRowIdx = 4; // rows 1..3 banner/sub/spacer, row 4 = header
+  const ledgerHeaderRowIdx = 4;
   const ledgerDataStart = 5;
   const ledgerRowsXml: RowSpec[] = [
     {
-      height: 34,
+      height: 36,
       cells: [
         {
-          v: `${shopName || brandTitle} — ${isEn ? 'Income & Expense Cashflow Ledger' : 'តារាងបញ្ជីចំណូល និងចំណាយលម្អិត'}`,
+          v: `${shopName || brandTitle} — ${isEn ? 'Detailed Cashflow Ledger' : 'តារាងបញ្ជីចំណូល និងចំណាយលម្អិត'}`,
           s: STYLE.BANNER_TITLE,
-          colSpan: 11,
+          colSpan: 12,
         },
       ],
     },
     {
-      height: 22,
+      height: 24,
       cells: [
         {
-          v: `${isEn ? 'Period' : 'រយៈពេល'}: ${periodLabel}   |   ${isEn ? 'Transactions' : 'ប្រតិបត្តិការសរុប'}: ${chronoRows.length}`,
+          v: `${isEn ? 'Period' : 'រយៈពេល'}: ${periodLabel}   ·   ${isEn ? 'Transactions' : 'ប្រតិបត្តិការសរុប'}: ${chronoRows.length}   ·   $1 = ${rate.toLocaleString()} ៛`,
           s: STYLE.BANNER_SUBTITLE,
-          colSpan: 11,
+          colSpan: 12,
         },
       ],
     },
     { height: 8, cells: [] },
     {
-      height: 26,
+      height: 28,
       cells: [
         { v: isEn ? 'No.' : 'ល.រ', s: STYLE.TABLE_HEADER_CENTER },
         { v: isEn ? 'Date' : 'កាលបរិច្ឆេទ', s: STYLE.TABLE_HEADER_CENTER },
         { v: isEn ? 'Type' : 'ប្រភេទ', s: STYLE.TABLE_HEADER_CENTER },
-        { v: isEn ? 'Category' : 'ក្រុម / មុខទំនិញ', s: STYLE.TABLE_HEADER },
-        { v: isEn ? 'Description' : 'បរិយាយ', s: STYLE.TABLE_HEADER },
+        { v: isEn ? 'Category' : 'ក្រុម / ចំណាត់ថ្នាក់', s: STYLE.TABLE_HEADER },
+        { v: isEn ? 'Description' : 'បរិយាយ / មុខទំនិញ', s: STYLE.TABLE_HEADER },
         { v: isEn ? 'Payment' : 'វិធីទូទាត់', s: STYLE.TABLE_HEADER_CENTER },
         { v: isEn ? 'Source' : 'ប្រភព', s: STYLE.TABLE_HEADER_CENTER },
-        { v: isEn ? 'Income (+ USD)' : 'ចំណូល (+ $)', s: STYLE.TABLE_HEADER_RIGHT },
-        { v: isEn ? 'Expense (- USD)' : 'ចំណាយ (- $)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Income (+ $)' : 'ចំណូល (+ $)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Expense (- $)' : 'ចំណាយ (- $)', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Balance ($)' : 'សមតុល្យ ($)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Net (KHR)' : 'សមមូល (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Note' : 'ចំណាំ', s: STYLE.TABLE_HEADER },
       ],
     },
@@ -733,22 +960,23 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
   chronoRows.forEach((row, idx) => {
     const isAlt = idx % 2 === 1;
     const isInc = row.type === 'income';
-    const incVal = isInc ? row.amount : 0;
-    const expVal = !isInc ? row.amount : 0;
+    const incVal = isInc ? Number(row.amount || 0) : 0;
+    const expVal = !isInc ? Number(row.amount || 0) : 0;
     sumLedgerInc += incVal;
     sumLedgerExp += expVal;
     running += incVal - expVal;
     const rNum = ledgerDataStart + idx;
     const balanceFormula = idx === 0 ? `H${rNum}-I${rNum}` : `J${rNum - 1}+H${rNum}-I${rNum}`;
+    const khrSigned = Math.round((incVal - expVal) * rate);
 
     ledgerRowsXml.push({
-      height: 22,
+      height: 24,
       cells: [
         { v: idx + 1, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         { v: row.date, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         {
           v: isInc ? (isEn ? 'Income' : 'ចំណូល') : isEn ? 'Expense' : 'ចំណាយ',
-          s: isInc ? STYLE.CELL_INCOME_USD : STYLE.CELL_EXPENSE_USD,
+          s: isInc ? STYLE.STATUS_INCOME : STYLE.STATUS_EXPENSE,
         },
         { v: row.category, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: row.title, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
@@ -764,12 +992,19 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
                 : 'វិក្កយបត្រ'
               : isEn
                 ? 'Manual'
-                : 'កត់ត្រា',
+                : 'សៀវភៅកត់ត្រា',
           s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER,
         },
-        { v: isInc ? incVal : 0, s: isInc ? STYLE.CELL_INCOME_USD : isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
-        { v: !isInc ? expVal : 0, s: !isInc ? STYLE.CELL_EXPENSE_USD : isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
+        {
+          v: incVal,
+          s: isInc ? (isAlt ? STYLE.CELL_INCOME_USD_ALT : STYLE.CELL_INCOME_USD) : isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD,
+        },
+        {
+          v: expVal,
+          s: !isInc ? (isAlt ? STYLE.CELL_EXPENSE_USD_ALT : STYLE.CELL_EXPENSE_USD) : isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD,
+        },
         { f: balanceFormula, v: Number(running.toFixed(2)), s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
+        { f: `ROUND((H${rNum}-I${rNum})*${rate},0)`, v: khrSigned, s: isAlt ? STYLE.CELL_KHR_ALT : STYLE.CELL_KHR },
         { v: row.note || '', s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
       ],
     });
@@ -777,71 +1012,197 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
 
   if (chronoRows.length > 0) {
     const ledgerDataEnd = ledgerDataStart + chronoRows.length - 1;
+    const netDiff = sumLedgerInc - sumLedgerExp;
     ledgerRowsXml.push({
-      height: 26,
+      height: 28,
       cells: [
         {
           v: `${isEn ? 'TOTAL' : 'សរុបរួម'} (${chronoRows.length} ${isEn ? 'entries' : 'ប្រតិបត្តិការ'})`,
           s: STYLE.TOTAL_LABEL,
           colSpan: 7,
         },
-        {
-          f: `SUM(H${ledgerDataStart}:H${ledgerDataEnd})`,
-          v: Number(sumLedgerInc.toFixed(2)),
-          s: STYLE.TOTAL_USD,
-        },
-        {
-          f: `SUM(I${ledgerDataStart}:I${ledgerDataEnd})`,
-          v: Number(sumLedgerExp.toFixed(2)),
-          s: STYLE.TOTAL_EXPENSE_USD,
-        },
+        { f: `SUM(H${ledgerDataStart}:H${ledgerDataEnd})`, v: Number(sumLedgerInc.toFixed(2)), s: STYLE.TOTAL_USD },
+        { f: `SUM(I${ledgerDataStart}:I${ledgerDataEnd})`, v: Number(sumLedgerExp.toFixed(2)), s: STYLE.TOTAL_EXPENSE_USD },
         {
           f: `H${ledgerDataEnd + 1}-I${ledgerDataEnd + 1}`,
-          v: Number((sumLedgerInc - sumLedgerExp).toFixed(2)),
-          s: sumLedgerInc - sumLedgerExp >= 0 ? STYLE.NET_PROFIT : STYLE.NET_LOSS,
+          v: Number(netDiff.toFixed(2)),
+          s: netDiff >= 0 ? STYLE.NET_PROFIT : STYLE.NET_LOSS,
+        },
+        {
+          f: `SUM(K${ledgerDataStart}:K${ledgerDataEnd})`,
+          v: Math.round(netDiff * rate),
+          s: netDiff >= 0 ? STYLE.NET_PROFIT_KHR : STYLE.NET_LOSS_KHR,
         },
         { v: '', s: STYLE.TOTAL_LABEL },
       ],
     });
   } else {
     ledgerRowsXml.push({
-      height: 24,
+      height: 26,
       cells: [
         {
           v: isEn ? 'No transactions in selected date range' : 'មិនទាន់មានប្រតិបត្តិការក្នុងរយៈពេលនេះទេ',
           s: STYLE.CELL_CENTER,
-          colSpan: 11,
+          colSpan: 12,
         },
       ],
     });
   }
 
-  // ---- Sheet 3: Category Breakdown ----
-  const catRowsXml: RowSpec[] = [
+  // ---- Sheet 3: Daily P&L Summary ----
+  const dailyMap = new Map<string, { date: string; count: number; inc: number; exp: number }>();
+  for (const r of chronoRows) {
+    const cur = dailyMap.get(r.date) || { date: r.date, count: 0, inc: 0, exp: 0 };
+    cur.count += 1;
+    if (r.type === 'income') cur.inc += Number(r.amount || 0);
+    else cur.exp += Number(r.amount || 0);
+    dailyMap.set(r.date, cur);
+  }
+  const dailyList = Array.from(dailyMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+  const dailyRowsXml: RowSpec[] = [
     {
-      height: 34,
+      height: 36,
       cells: [
         {
-          v: `${shopName || brandTitle} — ${isEn ? 'Breakdown by Category' : 'សង្ខេបតាមក្រុមចំណូល និងចំណាយ'}`,
+          v: `${shopName || brandTitle} — ${isEn ? 'Daily Income, Expense & Net Profit' : 'សង្ខេបចំណូល ចំណាយ & ចំណេញប្រចាំថ្ងៃ'}`,
           s: STYLE.BANNER_TITLE,
-          colSpan: 5,
+          colSpan: 8,
         },
       ],
     },
     {
-      height: 22,
+      height: 24,
       cells: [
-        { v: `${isEn ? 'Period' : 'រយៈពេល'}: ${periodLabel}`, s: STYLE.BANNER_SUBTITLE, colSpan: 5 },
+        {
+          v: `${isEn ? 'Period' : 'រយៈពេល'}: ${periodLabel}   ·   ${isEn ? 'Active Days' : 'ចំនួនថ្ងៃសរុប'}: ${dailyList.length}`,
+          s: STYLE.BANNER_SUBTITLE,
+          colSpan: 8,
+        },
       ],
     },
     { height: 8, cells: [] },
     {
+      height: 28,
+      cells: [
+        { v: isEn ? 'Date' : 'កាលបរិច្ឆេទ', s: STYLE.TABLE_HEADER_CENTER },
+        { v: isEn ? 'Transactions' : 'ចំនួនដង', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Income (+ $)' : 'ចំណូល (+ $)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Expense (- $)' : 'ចំណាយ (- $)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Daily Net ($)' : 'ចំណេញ/ខាតប្រចាំថ្ងៃ ($)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Daily Net (KHR)' : 'ចំណេញ/ខាត (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Cumulative ($)' : 'សមតុល្យបូកបន្ត ($)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Status' : 'លទ្ធផល', s: STYLE.TABLE_HEADER_CENTER },
+      ],
+    },
+  ];
+
+  let dailyRunning = 0;
+  let dailySumCount = 0;
+  let dailySumInc = 0;
+  let dailySumExp = 0;
+  const dailyStart = 5;
+  dailyList.forEach((d, idx) => {
+    const isAlt = idx % 2 === 1;
+    const net = d.inc - d.exp;
+    dailyRunning += net;
+    dailySumCount += d.count;
+    dailySumInc += d.inc;
+    dailySumExp += d.exp;
+    const rNum = dailyStart + idx;
+    const cumFormula = idx === 0 ? `E${rNum}` : `G${rNum - 1}+E${rNum}`;
+    dailyRowsXml.push({
       height: 24,
+      cells: [
+        { v: d.date, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
+        { v: d.count, s: isAlt ? STYLE.CELL_INT_ALT : STYLE.CELL_INT },
+        { v: Number(d.inc.toFixed(2)), s: isAlt ? STYLE.CELL_INCOME_USD_ALT : STYLE.CELL_INCOME_USD },
+        { v: Number(d.exp.toFixed(2)), s: isAlt ? STYLE.CELL_EXPENSE_USD_ALT : STYLE.CELL_EXPENSE_USD },
+        {
+          f: `C${rNum}-D${rNum}`,
+          v: Number(net.toFixed(2)),
+          s: net >= 0 ? (isAlt ? STYLE.CELL_INCOME_USD_ALT : STYLE.CELL_INCOME_USD) : isAlt ? STYLE.CELL_EXPENSE_USD_ALT : STYLE.CELL_EXPENSE_USD,
+        },
+        { f: `ROUND(E${rNum}*${rate},0)`, v: Math.round(net * rate), s: isAlt ? STYLE.CELL_KHR_ALT : STYLE.CELL_KHR },
+        { f: cumFormula, v: Number(dailyRunning.toFixed(2)), s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
+        {
+          v: net >= 0 ? (isEn ? 'Profit' : 'ចំណេញ') : isEn ? 'Loss' : 'ខាត',
+          s: net >= 0 ? STYLE.STATUS_PAID : STYLE.STATUS_EXPENSE,
+        },
+      ],
+    });
+  });
+
+  if (dailyList.length > 0) {
+    const dailyEnd = dailyStart + dailyList.length - 1;
+    const dailyNet = dailySumInc - dailySumExp;
+    dailyRowsXml.push({
+      height: 28,
+      cells: [
+        { v: `${isEn ? 'TOTAL' : 'សរុប'} (${dailyList.length} ${isEn ? 'days' : 'ថ្ងៃ'})`, s: STYLE.TOTAL_LABEL },
+        { f: `SUM(B${dailyStart}:B${dailyEnd})`, v: dailySumCount, s: STYLE.TOTAL_INT },
+        { f: `SUM(C${dailyStart}:C${dailyEnd})`, v: Number(dailySumInc.toFixed(2)), s: STYLE.TOTAL_USD },
+        { f: `SUM(D${dailyStart}:D${dailyEnd})`, v: Number(dailySumExp.toFixed(2)), s: STYLE.TOTAL_EXPENSE_USD },
+        {
+          f: `C${dailyEnd + 1}-D${dailyEnd + 1}`,
+          v: Number(dailyNet.toFixed(2)),
+          s: dailyNet >= 0 ? STYLE.NET_PROFIT : STYLE.NET_LOSS,
+        },
+        {
+          f: `SUM(F${dailyStart}:F${dailyEnd})`,
+          v: Math.round(dailyNet * rate),
+          s: dailyNet >= 0 ? STYLE.NET_PROFIT_KHR : STYLE.NET_LOSS_KHR,
+        },
+        {
+          f: `E${dailyEnd + 1}`,
+          v: Number(dailyNet.toFixed(2)),
+          s: dailyNet >= 0 ? STYLE.NET_PROFIT : STYLE.NET_LOSS,
+        },
+        {
+          v: dailyNet >= 0 ? (isEn ? 'PROFIT' : 'ចំណេញ') : isEn ? 'LOSS' : 'ខាត',
+          s: dailyNet >= 0 ? STYLE.STATUS_PAID : STYLE.STATUS_EXPENSE,
+        },
+      ],
+    });
+  } else {
+    dailyRowsXml.push({
+      height: 26,
+      cells: [
+        {
+          v: isEn ? 'No daily records in selected period' : 'មិនទាន់មានទិន្នន័យប្រចាំថ្ងៃក្នុងរយៈពេលនេះទេ',
+          s: STYLE.CELL_CENTER,
+          colSpan: 8,
+        },
+      ],
+    });
+  }
+
+  // ---- Sheet 4: Category Breakdown ----
+  const catRowsXml: RowSpec[] = [
+    {
+      height: 36,
+      cells: [
+        {
+          v: `${shopName || brandTitle} — ${isEn ? 'Breakdown by Category' : 'សង្ខេបតាមក្រុមចំណូល និងចំណាយ'}`,
+          s: STYLE.BANNER_TITLE,
+          colSpan: 6,
+        },
+      ],
+    },
+    {
+      height: 24,
+      cells: [
+        { v: `${isEn ? 'Period' : 'រយៈពេល'}: ${periodLabel}   ·   $1 = ${rate.toLocaleString()} ៛`, s: STYLE.BANNER_SUBTITLE, colSpan: 6 },
+      ],
+    },
+    { height: 8, cells: [] },
+    {
+      height: 28,
       cells: [
         { v: isEn ? 'Type' : 'ប្រភេទ', s: STYLE.TABLE_HEADER_CENTER },
         { v: isEn ? 'Category' : 'ក្រុម / ចំណាត់ថ្នាក់', s: STYLE.TABLE_HEADER },
         { v: isEn ? 'Count' : 'ចំនួនដង', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Total (USD)' : 'សរុប (USD)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Total (KHR)' : 'សរុប (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Share (%)' : 'ភាគរយ (%)', s: STYLE.TABLE_HEADER_RIGHT },
       ],
     },
@@ -849,62 +1210,109 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
 
   const pushCatBlock = (
     typeLabel: string,
+    subtotalLabel: string,
     items: Array<{ category: string; count: number; total: number }>,
     grandTotal: number,
     isExpenseBlock: boolean
   ) => {
     if (items.length === 0) return;
+    const startRow = catRowsXml.length + 1;
+    const endRow = startRow + items.length - 1;
+    const subtotalRow = endRow + 1;
     items.forEach((it, idx) => {
       const isAlt = idx % 2 === 1;
+      const rNum = startRow + idx;
       catRowsXml.push({
-        height: 22,
+        height: 24,
         cells: [
-          { v: typeLabel, s: isExpenseBlock ? STYLE.CELL_EXPENSE_USD : STYLE.CELL_INCOME_USD },
+          { v: typeLabel, s: isExpenseBlock ? STYLE.STATUS_EXPENSE : STYLE.STATUS_INCOME },
           { v: it.category, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
           { v: it.count, s: isAlt ? STYLE.CELL_INT_ALT : STYLE.CELL_INT },
-          { v: it.total, s: isExpenseBlock ? STYLE.CELL_EXPENSE_USD : STYLE.CELL_INCOME_USD },
-          { v: grandTotal > 0 ? it.total / grandTotal : 0, s: STYLE.CELL_PERCENT },
+          {
+            v: Number(it.total.toFixed(2)),
+            s: isExpenseBlock ? (isAlt ? STYLE.CELL_EXPENSE_USD_ALT : STYLE.CELL_EXPENSE_USD) : isAlt ? STYLE.CELL_INCOME_USD_ALT : STYLE.CELL_INCOME_USD,
+          },
+          { f: `ROUND(D${rNum}*${rate},0)`, v: Math.round(it.total * rate), s: isAlt ? STYLE.CELL_KHR_ALT : STYLE.CELL_KHR },
+          {
+            f: `IF(D$${subtotalRow}>0,D${rNum}/D$${subtotalRow},0)`,
+            v: grandTotal > 0 ? Number((it.total / grandTotal).toFixed(4)) : 0,
+            s: isAlt ? STYLE.CELL_PERCENT_ALT : STYLE.CELL_PERCENT,
+          },
         ],
       });
     });
+
+    const sumCount = items.reduce((s, it) => s + it.count, 0);
+    const sumAmt = items.reduce((s, it) => s + it.total, 0);
+    catRowsXml.push({
+      height: 26,
+      cells: [
+        { v: subtotalLabel, s: STYLE.TOTAL_LABEL, colSpan: 2 },
+        { f: `SUM(C${startRow}:C${endRow})`, v: sumCount, s: STYLE.TOTAL_INT },
+        {
+          f: `SUM(D${startRow}:D${endRow})`,
+          v: Number(sumAmt.toFixed(2)),
+          s: isExpenseBlock ? STYLE.TOTAL_EXPENSE_USD : STYLE.TOTAL_USD,
+        },
+        {
+          f: `SUM(E${startRow}:E${endRow})`,
+          v: Math.round(sumAmt * rate),
+          s: isExpenseBlock ? STYLE.TOTAL_EXPENSE_KHR : STYLE.TOTAL_KHR,
+        },
+        { f: `SUM(F${startRow}:F${endRow})`, v: sumAmt > 0 ? 1 : 0, s: STYLE.TOTAL_PERCENT },
+      ],
+    });
   };
 
-  pushCatBlock(isEn ? 'Expense' : 'ចំណាយ', expenseCategories, summary.totalExpense, true);
-  pushCatBlock(isEn ? 'Income' : 'ចំណូល', incomeCategories, summary.totalIncome, false);
+  pushCatBlock(
+    isEn ? 'Expense' : 'ចំណាយ',
+    isEn ? 'Subtotal Expenses' : 'សរុបចំណាយតាមក្រុម',
+    expenseCategories,
+    summary.totalExpense,
+    true
+  );
+  if (expenseCategories.length > 0 && incomeCategories.length > 0) {
+    catRowsXml.push({ height: 10, cells: [] });
+  }
+  pushCatBlock(
+    isEn ? 'Income' : 'ចំណូល',
+    isEn ? 'Subtotal Income' : 'សរុបចំណូលតាមប្រភព',
+    incomeCategories,
+    summary.totalIncome,
+    false
+  );
   if (expenseCategories.length === 0 && incomeCategories.length === 0) {
     catRowsXml.push({
-      height: 24,
-      cells: [
-        { v: isEn ? 'No category data' : 'មិនទាន់មានទិន្នន័យ', s: STYLE.CELL_CENTER, colSpan: 5 },
-      ],
+      height: 26,
+      cells: [{ v: isEn ? 'No category data' : 'មិនទាន់មានទិន្នន័យ', s: STYLE.CELL_CENTER, colSpan: 6 }],
     });
   }
 
-  // ---- Sheet 4: Orders Sales Sheet ----
+  // ---- Sheet 5: Orders Sales Sheet ----
   const ordersRowsXml: RowSpec[] = [
     {
-      height: 34,
+      height: 36,
       cells: [
         {
           v: `${shopName || brandTitle} — ${isEn ? 'Orders Revenue Details' : 'តារាងវិក្កយបត្រលក់ប្រចាំគ្រា'}`,
           s: STYLE.BANNER_TITLE,
-          colSpan: 11,
+          colSpan: 12,
         },
       ],
     },
     {
-      height: 22,
+      height: 24,
       cells: [
         {
-          v: `${isEn ? 'Period' : 'រយៈពេល'}: ${periodLabel}   |   ${isEn ? 'Orders' : 'វិក្កយបត្រ'}: ${orders.length}`,
+          v: `${isEn ? 'Period' : 'រយៈពេល'}: ${periodLabel}   ·   ${isEn ? 'Orders' : 'វិក្កយបត្រ'}: ${orders.length + archivedCount}`,
           s: STYLE.BANNER_SUBTITLE,
-          colSpan: 11,
+          colSpan: 12,
         },
       ],
     },
     { height: 8, cells: [] },
     {
-      height: 26,
+      height: 28,
       cells: [
         { v: isEn ? 'Order ID' : 'លេខវិក្កយបត្រ', s: STYLE.TABLE_HEADER_CENTER },
         { v: isEn ? 'Timestamp' : 'ថ្ងៃ និងម៉ោង', s: STYLE.TABLE_HEADER },
@@ -917,6 +1325,7 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
         { v: isEn ? 'Discount ($)' : 'បញ្ចុះតម្លៃ ($)', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Delivery ($)' : 'ដឹកជញ្ជូន ($)', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Grand Total ($)' : 'សរុប ($)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Total (KHR)' : 'សរុប (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
       ],
     },
   ];
@@ -936,21 +1345,26 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
     sumDisc += disc;
     sumFee += fee;
     sumGrand += gt;
+    const rNum = ordStart + idx;
     const itemsText = (o.items || []).map((i) => `${i.qty}x ${i.name}`).join(' | ');
     ordersRowsXml.push({
-      height: 22,
+      height: 24,
       cells: [
         { v: o.id, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         { v: o.createdAt ? new Date(o.createdAt).toLocaleString() : o.timestamp, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: o.type === 'dinein' ? `Table ${o.customer?.tableNum || 1}` : 'Delivery', s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         { v: o.customer?.name || '-', s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: o.payment, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
-        { v: o.paymentVerified ? 'PAID' : 'UNPAID', s: o.paymentVerified ? STYLE.CELL_INCOME_USD : STYLE.CELL_EXPENSE_USD },
+        {
+          v: o.paymentVerified ? (isEn ? 'PAID' : 'បង់រួច') : isEn ? 'UNPAID' : 'មិនទាន់បង់',
+          s: o.paymentVerified ? STYLE.STATUS_PAID : STYLE.STATUS_UNPAID,
+        },
         { v: itemsText, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: sub, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
         { v: disc, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
         { v: fee, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
-        { v: gt, s: STYLE.CELL_INCOME_USD },
+        { v: gt, s: isAlt ? STYLE.CELL_INCOME_USD_ALT : STYLE.CELL_INCOME_USD },
+        { f: `ROUND(K${rNum}*${rate},0)`, v: Math.round(gt * rate), s: isAlt ? STYLE.CELL_KHR_ALT : STYLE.CELL_KHR },
       ],
     });
   });
@@ -962,20 +1376,25 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
     const gt = Number(ar.amount || 0);
     sumSub += gt;
     sumGrand += gt;
+    const rNum = ordStart + rowIdx;
     ordersRowsXml.push({
-      height: 22,
+      height: 24,
       cells: [
         { v: ar.sourceOrderId || ar.id, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         { v: ar.date, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: isEn ? 'Saved Order' : 'រក្សាទុក', s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         { v: ar.title, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: ar.paymentMethod, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
-        { v: ar.orderPaid ? 'PAID' : 'SAVED', s: ar.orderPaid ? STYLE.CELL_INCOME_USD : STYLE.CELL_TEXT },
+        {
+          v: ar.orderPaid ? (isEn ? 'PAID' : 'បង់រួច') : isEn ? 'SAVED' : 'រក្សាទុក',
+          s: ar.orderPaid ? STYLE.STATUS_PAID : STYLE.STATUS_NEUTRAL,
+        },
         { v: ar.note || '-', s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: gt, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
         { v: 0, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
         { v: 0, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
-        { v: gt, s: STYLE.CELL_INCOME_USD },
+        { v: gt, s: isAlt ? STYLE.CELL_INCOME_USD_ALT : STYLE.CELL_INCOME_USD },
+        { f: `ROUND(K${rNum}*${rate},0)`, v: Math.round(gt * rate), s: isAlt ? STYLE.CELL_KHR_ALT : STYLE.CELL_KHR },
       ],
     });
   });
@@ -984,13 +1403,21 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
   if (totalOrdersCount > 0) {
     const ordEnd = ordStart + totalOrdersCount - 1;
     ordersRowsXml.push({
-      height: 26,
+      height: 28,
       cells: [
         { v: `${isEn ? 'TOTAL' : 'សរុប'} (${totalOrdersCount})`, s: STYLE.TOTAL_LABEL, colSpan: 7 },
         { f: `SUM(H${ordStart}:H${ordEnd})`, v: Number(sumSub.toFixed(2)), s: STYLE.TOTAL_USD },
         { f: `SUM(I${ordStart}:I${ordEnd})`, v: Number(sumDisc.toFixed(2)), s: STYLE.TOTAL_USD },
         { f: `SUM(J${ordStart}:J${ordEnd})`, v: Number(sumFee.toFixed(2)), s: STYLE.TOTAL_USD },
-        { f: `SUM(K${ordStart}:K${ordEnd})`, v: Number(sumGrand.toFixed(2)), s: STYLE.TOTAL_USD },
+        { f: `SUM(K${ordStart}:K${ordEnd})`, v: Number(sumGrand.toFixed(2)), s: STYLE.NET_PROFIT },
+        { f: `SUM(L${ordStart}:L${ordEnd})`, v: Math.round(sumGrand * rate), s: STYLE.NET_PROFIT_KHR },
+      ],
+    });
+  } else {
+    ordersRowsXml.push({
+      height: 26,
+      cells: [
+        { v: isEn ? 'No order sales in selected range' : 'មិនទាន់មានវិក្កយបត្រលក់ក្នុងរយៈពេលនេះទេ', s: STYLE.CELL_CENTER, colSpan: 12 },
       ],
     });
   }
@@ -999,25 +1426,35 @@ export function exportFinanceWorkbookXlsx(params: FinanceExportParams): void {
     {
       name: isEn ? 'Summary_PL' : 'សង្ខេប_Summary',
       rows: summaryRows,
-      colWidths: [38, 18, 20, 34],
+      colWidths: [40, 22, 24, 34],
+      showGridLines: false,
     },
     {
       name: isEn ? 'Cashflow_Ledger' : 'តារាងចំណូលចំណាយ',
       rows: ledgerRowsXml,
-      colWidths: [7, 13, 12, 22, 32, 15, 13, 15, 15, 16, 26],
+      colWidths: [7, 13, 12, 24, 34, 15, 16, 15, 15, 16, 18, 26],
       freezeRow: ledgerHeaderRowIdx,
+      autoFilterRef: chronoRows.length > 0 ? `A4:L${4 + chronoRows.length}` : 'A4:L4',
+    },
+    {
+      name: isEn ? 'Daily_Summary' : 'សង្ខេបប្រចាំថ្ងៃ',
+      rows: dailyRowsXml,
+      colWidths: [15, 14, 16, 16, 18, 20, 18, 13],
+      freezeRow: 4,
+      autoFilterRef: dailyList.length > 0 ? `A4:H${4 + dailyList.length}` : 'A4:H4',
     },
     {
       name: isEn ? 'By_Category' : 'តាមប្រភេទ',
       rows: catRowsXml,
-      colWidths: [14, 30, 12, 16, 13],
+      colWidths: [14, 34, 13, 17, 19, 14],
       freezeRow: 4,
     },
     {
       name: isEn ? 'Order_Sales' : 'វិក្កយបត្រលក់',
       rows: ordersRowsXml,
-      colWidths: [15, 21, 13, 18, 14, 13, 36, 14, 14, 13, 15],
+      colWidths: [15, 22, 13, 20, 14, 14, 36, 14, 14, 13, 15, 18],
       freezeRow: 4,
+      autoFilterRef: totalOrdersCount > 0 ? `A4:L${4 + totalOrdersCount}` : 'A4:L4',
     },
   ]);
 
@@ -1033,35 +1470,47 @@ export function exportSalesWorkbookXlsx(params: {
   rangeLabel: string;
   orders: Order[];
   topItems: Array<{ name: string; qty: number; sales: number }>;
+  khrRate?: number;
 }): void {
   const { shopName, brandTitle, lang, rangeLabel, orders, topItems } = params;
   const isEn = lang === 'en';
+  const rate = Math.max(100, Number(params.khrRate) || 4100);
   const ordStart = 5;
+  const salesSheetName = isEn ? 'Sales_Orders' : 'របាយការណ៍លក់';
+  const safeSalesSheetFormulaName = `'${salesSheetName.replace(/'/g, "''")}'`;
+
+  let sumSub = 0;
+  let sumDisc = 0;
+  let sumGrand = 0;
+  let paidGrand = 0;
+  let cashGrand = 0;
+  let khqrGrand = 0;
+  let totalCups = 0;
 
   const ordersRows: RowSpec[] = [
     {
-      height: 34,
+      height: 36,
       cells: [
         {
           v: `${shopName || brandTitle} — ${isEn ? 'Sales & Orders Report' : 'របាយការណ៍លក់ និងវិក្កយបត្រ'}`,
           s: STYLE.BANNER_TITLE,
-          colSpan: 11,
+          colSpan: 12,
         },
       ],
     },
     {
-      height: 22,
+      height: 24,
       cells: [
         {
-          v: `${isEn ? 'Range' : 'រយៈពេល'}: ${rangeLabel}   |   ${isEn ? 'Orders' : 'វិក្កយបត្រ'}: ${orders.length}   |   ${isEn ? 'Exported' : 'ទាញយកនៅ'}: ${new Date().toLocaleString()}`,
+          v: `${isEn ? 'Range' : 'រយៈពេល'}: ${rangeLabel}   ·   ${isEn ? 'Orders' : 'វិក្កយបត្រ'}: ${orders.length}   ·   ${isEn ? 'Exported' : 'ទាញយកនៅ'}: ${new Date().toLocaleString()}`,
           s: STYLE.BANNER_SUBTITLE,
-          colSpan: 11,
+          colSpan: 12,
         },
       ],
     },
     { height: 8, cells: [] },
     {
-      height: 26,
+      height: 28,
       cells: [
         { v: isEn ? 'Order ID' : 'លេខវិក្កយបត្រ', s: STYLE.TABLE_HEADER_CENTER },
         { v: isEn ? 'Timestamp' : 'ថ្ងៃ និងម៉ោង', s: STYLE.TABLE_HEADER },
@@ -1074,13 +1523,11 @@ export function exportSalesWorkbookXlsx(params: {
         { v: isEn ? 'Subtotal ($)' : 'តម្លៃដើម ($)', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Discount ($)' : 'បញ្ចុះតម្លៃ ($)', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Grand Total ($)' : 'សរុប ($)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Total (KHR)' : 'សរុប (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
       ],
     },
   ];
 
-  let sumSub = 0;
-  let sumDisc = 0;
-  let sumGrand = 0;
   orders.forEach((o, idx) => {
     const isAlt = idx % 2 === 1;
     const sub = Number(o.subtotal || 0);
@@ -1089,8 +1536,15 @@ export function exportSalesWorkbookXlsx(params: {
     sumSub += sub;
     sumDisc += disc;
     sumGrand += gt;
+    if (o.paymentVerified) paidGrand += gt;
+    if (o.payment === 'KHQR / ABA') khqrGrand += gt;
+    else cashGrand += gt;
+    for (const it of o.items || []) {
+      totalCups += Math.max(1, Number(it.qty) || 1);
+    }
+    const rNum = ordStart + idx;
     ordersRows.push({
-      height: 22,
+      height: 24,
       cells: [
         { v: o.id, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         { v: o.createdAt ? new Date(o.createdAt).toLocaleString() : o.timestamp, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
@@ -1098,11 +1552,15 @@ export function exportSalesWorkbookXlsx(params: {
         { v: o.customer?.name || '-', s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: o.customer?.phone || '-', s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         { v: o.payment, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
-        { v: o.paymentVerified ? 'PAID' : 'UNPAID', s: o.paymentVerified ? STYLE.CELL_INCOME_USD : STYLE.CELL_EXPENSE_USD },
+        {
+          v: o.paymentVerified ? (isEn ? 'PAID' : 'បង់រួច') : isEn ? 'UNPAID' : 'មិនទាន់បង់',
+          s: o.paymentVerified ? STYLE.STATUS_PAID : STYLE.STATUS_UNPAID,
+        },
         { v: (o.items || []).map((i) => `${i.qty}x ${i.name}`).join(' | '), s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: sub, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
         { v: disc, s: isAlt ? STYLE.CELL_USD_ALT : STYLE.CELL_USD },
-        { v: gt, s: STYLE.CELL_INCOME_USD },
+        { v: gt, s: isAlt ? STYLE.CELL_INCOME_USD_ALT : STYLE.CELL_INCOME_USD },
+        { f: `ROUND(K${rNum}*${rate},0)`, v: Math.round(gt * rate), s: isAlt ? STYLE.CELL_KHR_ALT : STYLE.CELL_KHR },
       ],
     });
   });
@@ -1110,84 +1568,215 @@ export function exportSalesWorkbookXlsx(params: {
   if (orders.length > 0) {
     const ordEnd = ordStart + orders.length - 1;
     ordersRows.push({
-      height: 26,
+      height: 28,
       cells: [
         { v: `${isEn ? 'TOTAL' : 'សរុប'} (${orders.length})`, s: STYLE.TOTAL_LABEL, colSpan: 8 },
         { f: `SUM(I${ordStart}:I${ordEnd})`, v: Number(sumSub.toFixed(2)), s: STYLE.TOTAL_USD },
         { f: `SUM(J${ordStart}:J${ordEnd})`, v: Number(sumDisc.toFixed(2)), s: STYLE.TOTAL_USD },
-        { f: `SUM(K${ordStart}:K${ordEnd})`, v: Number(sumGrand.toFixed(2)), s: STYLE.TOTAL_USD },
+        { f: `SUM(K${ordStart}:K${ordEnd})`, v: Number(sumGrand.toFixed(2)), s: STYLE.NET_PROFIT },
+        { f: `SUM(L${ordStart}:L${ordEnd})`, v: Math.round(sumGrand * rate), s: STYLE.NET_PROFIT_KHR },
+      ],
+    });
+  } else {
+    ordersRows.push({
+      height: 26,
+      cells: [
+        { v: isEn ? 'No orders in selected range' : 'មិនទាន់មានការកម្ម៉ង់ក្នុងរយៈពេលនេះទេ', s: STYLE.CELL_CENTER, colSpan: 12 },
       ],
     });
   }
 
   const topRows: RowSpec[] = [
     {
-      height: 34,
+      height: 36,
       cells: [
         {
           v: `${shopName || brandTitle} — ${isEn ? 'Best Selling Items' : 'មុខទំនិញលក់ដាច់ជាងគេ'}`,
           s: STYLE.BANNER_TITLE,
-          colSpan: 4,
+          colSpan: 6,
         },
       ],
     },
     {
-      height: 22,
-      cells: [{ v: `${isEn ? 'Range' : 'រយៈពេល'}: ${rangeLabel}`, s: STYLE.BANNER_SUBTITLE, colSpan: 4 }],
+      height: 24,
+      cells: [{ v: `${isEn ? 'Range' : 'រយៈពេល'}: ${rangeLabel}`, s: STYLE.BANNER_SUBTITLE, colSpan: 6 }],
     },
     { height: 8, cells: [] },
     {
-      height: 24,
+      height: 28,
       cells: [
         { v: isEn ? 'Rank' : 'លំដាប់', s: STYLE.TABLE_HEADER_CENTER },
         { v: isEn ? 'Menu Item' : 'ឈ្មោះមុខទំនិញ', s: STYLE.TABLE_HEADER },
-        { v: isEn ? 'Qty Sold' : 'ចំនួនលក់បាន', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Qty Sold' : 'ចំនួនកែវលក់បាន', s: STYLE.TABLE_HEADER_RIGHT },
         { v: isEn ? 'Gross Sales ($)' : 'ចំណូលសរុប ($)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Gross Sales (KHR)' : 'ចំណូលសរុប (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Share (%)' : 'ភាគរយ (%)', s: STYLE.TABLE_HEADER_RIGHT },
       ],
     },
   ];
 
   let sumQty = 0;
   let sumTopSales = 0;
-  topItems.forEach((it, idx) => {
-    const isAlt = idx % 2 === 1;
+  topItems.forEach((it) => {
     sumQty += it.qty;
     sumTopSales += it.sales;
+  });
+  const topEndRow = 5 + topItems.length - 1;
+  const topTotalRow = topEndRow + 1;
+  topItems.forEach((it, idx) => {
+    const isAlt = idx % 2 === 1;
+    const rNum = 5 + idx;
     topRows.push({
-      height: 22,
+      height: 24,
       cells: [
         { v: idx + 1, s: isAlt ? STYLE.CELL_CENTER_ALT : STYLE.CELL_CENTER },
         { v: it.name, s: isAlt ? STYLE.CELL_TEXT_ALT : STYLE.CELL_TEXT },
         { v: it.qty, s: isAlt ? STYLE.CELL_INT_ALT : STYLE.CELL_INT },
-        { v: it.sales, s: STYLE.CELL_INCOME_USD },
+        { v: Number(it.sales.toFixed(2)), s: isAlt ? STYLE.CELL_INCOME_USD_ALT : STYLE.CELL_INCOME_USD },
+        { f: `ROUND(D${rNum}*${rate},0)`, v: Math.round(it.sales * rate), s: isAlt ? STYLE.CELL_KHR_ALT : STYLE.CELL_KHR },
+        {
+          f: `IF(D$${topTotalRow}>0,D${rNum}/D$${topTotalRow},0)`,
+          v: sumTopSales > 0 ? Number((it.sales / sumTopSales).toFixed(4)) : 0,
+          s: isAlt ? STYLE.CELL_PERCENT_ALT : STYLE.CELL_PERCENT,
+        },
       ],
     });
   });
 
   if (topItems.length > 0) {
-    const endRow = 5 + topItems.length - 1;
     topRows.push({
-      height: 26,
+      height: 28,
       cells: [
         { v: isEn ? 'TOTAL' : 'សរុប', s: STYLE.TOTAL_LABEL, colSpan: 2 },
-        { f: `SUM(C5:C${endRow})`, v: sumQty, s: STYLE.TOTAL_LABEL },
-        { f: `SUM(D5:D${endRow})`, v: Number(sumTopSales.toFixed(2)), s: STYLE.TOTAL_USD },
+        { f: `SUM(C5:C${topEndRow})`, v: sumQty, s: STYLE.TOTAL_INT },
+        { f: `SUM(D5:D${topEndRow})`, v: Number(sumTopSales.toFixed(2)), s: STYLE.NET_PROFIT },
+        { f: `SUM(E5:E${topEndRow})`, v: Math.round(sumTopSales * rate), s: STYLE.NET_PROFIT_KHR },
+        { f: `SUM(F5:F${topEndRow})`, v: 1, s: STYLE.TOTAL_PERCENT },
       ],
     });
   }
 
+  // ---- Sales Overview Summary Sheet ----
+  const avgTicket = orders.length > 0 ? sumGrand / orders.length : 0;
+  const ordTotalRow = ordStart + Math.max(1, orders.length);
+  const overviewRows: RowSpec[] = [
+    {
+      height: 38,
+      cells: [
+        {
+          v: `${shopName || brandTitle} — ${isEn ? 'Sales Executive Overview' : 'សង្ខេបលទ្ធផលលក់ប្រចាំគ្រា'}`,
+          s: STYLE.BANNER_TITLE,
+          colSpan: 4,
+        },
+      ],
+    },
+    {
+      height: 24,
+      cells: [
+        {
+          v: `${isEn ? 'Range' : 'រយៈពេល'}: ${rangeLabel}   ·   $1 = ${rate.toLocaleString()} ៛   ·   ${new Date().toLocaleString()}`,
+          s: STYLE.BANNER_SUBTITLE,
+          colSpan: 4,
+        },
+      ],
+    },
+    { height: 12, cells: [] },
+    {
+      height: 22,
+      cells: [
+        { v: isEn ? 'GROSS SALES' : 'ចំណូលលក់សរុប', s: STYLE.KPI_LABEL_INCOME },
+        { v: isEn ? 'PAID COLLECTED' : 'ប្រមូលប្រាក់រួច', s: STYLE.KPI_LABEL_NET },
+        { v: isEn ? 'TOTAL ORDERS' : 'ចំនួនវិក្កយបត្រ', s: STYLE.KPI_LABEL_MARGIN },
+        { v: isEn ? 'AVG TICKET' : 'មធ្យមក្នុង ១ វិក្កយបត្រ', s: STYLE.KPI_LABEL_MARGIN },
+      ],
+    },
+    {
+      height: 34,
+      cells: [
+        {
+          f: orders.length > 0 ? `${safeSalesSheetFormulaName}!K${ordTotalRow}` : undefined,
+          v: Number(sumGrand.toFixed(2)),
+          s: STYLE.KPI_VAL_INCOME,
+        },
+        { v: Number(paidGrand.toFixed(2)), s: STYLE.KPI_VAL_PROFIT },
+        { v: orders.length, s: STYLE.KPI_VAL_INT },
+        { v: Number(avgTicket.toFixed(2)), s: STYLE.KPI_VAL_INCOME },
+      ],
+    },
+    {
+      height: 22,
+      cells: [
+        { v: Math.round(sumGrand * rate), s: STYLE.KPI_SUB_KHR },
+        { v: Math.round(paidGrand * rate), s: STYLE.KPI_SUB_KHR },
+        { v: `${totalCups} ${isEn ? 'cups / items' : 'កែវ / មុខ'}`, s: STYLE.KPI_SUB_TEXT },
+        { v: Math.round(avgTicket * rate), s: STYLE.KPI_SUB_KHR },
+      ],
+    },
+    { height: 14, cells: [] },
+    {
+      height: 28,
+      cells: [
+        { v: isEn ? 'Payment Channel Breakdown' : 'ការបែងចែកតាមវិធីទូទាត់', s: STYLE.SECTION_HEADER, colSpan: 4 },
+      ],
+    },
+    {
+      height: 26,
+      cells: [
+        { v: isEn ? 'Channel' : 'វិធីទូទាត់', s: STYLE.TABLE_HEADER },
+        { v: isEn ? 'Sales (USD)' : 'ទឹកប្រាក់ (USD)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Sales (KHR)' : 'ទឹកប្រាក់ (រៀល)', s: STYLE.TABLE_HEADER_RIGHT },
+        { v: isEn ? 'Share (%)' : 'ភាគរយ (%)', s: STYLE.TABLE_HEADER_RIGHT },
+      ],
+    },
+    {
+      height: 24,
+      cells: [
+        { v: isEn ? 'Cash' : 'សាច់ប្រាក់ (Cash)', s: STYLE.CELL_TEXT },
+        { v: Number(cashGrand.toFixed(2)), s: STYLE.CELL_INCOME_USD },
+        { f: `ROUND(B10*${rate},0)`, v: Math.round(cashGrand * rate), s: STYLE.CELL_KHR },
+        { f: 'IF(B$12>0,B10/B$12,0)', v: sumGrand > 0 ? Number((cashGrand / sumGrand).toFixed(4)) : 0, s: STYLE.CELL_PERCENT },
+      ],
+    },
+    {
+      height: 24,
+      cells: [
+        { v: 'KHQR / ABA', s: STYLE.CELL_TEXT_ALT },
+        { v: Number(khqrGrand.toFixed(2)), s: STYLE.CELL_INCOME_USD_ALT },
+        { f: `ROUND(B11*${rate},0)`, v: Math.round(khqrGrand * rate), s: STYLE.CELL_KHR_ALT },
+        { f: 'IF(B$12>0,B11/B$12,0)', v: sumGrand > 0 ? Number((khqrGrand / sumGrand).toFixed(4)) : 0, s: STYLE.CELL_PERCENT_ALT },
+      ],
+    },
+    {
+      height: 28,
+      cells: [
+        { v: isEn ? 'Total Sales' : 'សរុបការលក់ទាំងអស់', s: STYLE.TOTAL_LABEL },
+        { f: 'SUM(B10:B11)', v: Number(sumGrand.toFixed(2)), s: STYLE.NET_PROFIT },
+        { f: 'SUM(C10:C11)', v: Math.round(sumGrand * rate), s: STYLE.NET_PROFIT_KHR },
+        { f: 'SUM(D10:D11)', v: sumGrand > 0 ? 1 : 0, s: STYLE.TOTAL_PERCENT },
+      ],
+    },
+  ];
+
   const blob = buildXlsxBlob([
     {
-      name: isEn ? 'Sales_Orders' : 'របាយការណ៍លក់',
+      name: isEn ? 'Sales_Overview' : 'សង្ខេបការលក់',
+      rows: overviewRows,
+      colWidths: [34, 22, 24, 24],
+      showGridLines: false,
+    },
+    {
+      name: salesSheetName,
       rows: ordersRows,
-      colWidths: [15, 21, 12, 18, 14, 13, 10, 36, 13, 13, 15],
+      colWidths: [15, 22, 13, 20, 14, 14, 13, 36, 13, 13, 15, 18],
       freezeRow: 4,
+      autoFilterRef: orders.length > 0 ? `A4:L${4 + orders.length}` : 'A4:L4',
     },
     {
       name: isEn ? 'Top_Items' : 'មុខទំនិញលក់ដាច់',
       rows: topRows,
-      colWidths: [10, 34, 15, 18],
+      colWidths: [10, 34, 16, 16, 18, 13],
       freezeRow: 4,
+      autoFilterRef: topItems.length > 0 ? `A4:F${4 + topItems.length}` : 'A4:F4',
     },
   ]);
 
@@ -1195,4 +1784,3 @@ export function exportSalesWorkbookXlsx(params: {
   const dateTag = new Date().toISOString().slice(0, 10);
   triggerFileDownload(blob, `${slug}-sales-report-${dateTag}.xlsx`);
 }
-
