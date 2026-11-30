@@ -28,7 +28,6 @@ import {
   Loader2,
   Lock,
   MessageSquare,
-  Mic,
   Minus,
   Pencil,
   Play,
@@ -99,15 +98,11 @@ import {
 } from '../utils/khqr';
 import { printReceiptDocument, saveOrShareReceiptPng } from '../utils/receiptPrint';
 import {
-  announceNewOrderVoice,
-  buildOrderAnnouncementText,
   playAdminAlertSound,
   playOrderConfirmedSound,
-  playUnpaidVoiceAlert,
+  playUnpaidChime,
   stopUnpaidVoiceAlert,
   unlockAudio,
-  type OrderVoiceName,
-  type OrderVoicePace,
 } from '../utils/sound';
 import { exportSalesWorkbookXlsx } from '../utils/excelExport';
 
@@ -355,35 +350,19 @@ export function AdminDashboard({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [checkedPrepItems, setCheckedPrepItems] = useState<Record<string, boolean>>({});
   const [expandedDriverOrderIds, setExpandedDriverOrderIds] = useState<Record<string, boolean>>({});
-  const [showVoiceControls, setShowVoiceControls] = useState(false);
   const [showCompletedDrawer, setShowCompletedDrawer] = useState(false);
   const [soundPrimed, setSoundPrimed] = useState(false);
-  const [voiceOrdersEnabled, setVoiceOrdersEnabled] = useState<boolean>(() => {
+  const [soundAlertEnabled, setSoundAlertEnabled] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem('cafe_admin_voice_orders_v1');
+      const saved =
+        localStorage.getItem('cafe_admin_sound_alert_v1') ??
+        localStorage.getItem('cafe_admin_voice_orders_v1');
       return saved === null ? true : saved === '1';
     } catch {
       return true;
     }
   });
-  const [orderVoiceName, setOrderVoiceName] = useState<OrderVoiceName>(() => {
-    try {
-      const saved = localStorage.getItem('cafe_admin_voice_name_v1');
-      return saved === 'Charon' || saved === 'Puck' ? saved : 'Kore';
-    } catch {
-      return 'Kore';
-    }
-  });
-  const [orderVoicePace, setOrderVoicePace] = useState<OrderVoicePace>(() => {
-    try {
-      const saved = localStorage.getItem('cafe_admin_voice_pace_v1');
-      return saved === 'normal' ? 'normal' : 'clear';
-    } catch {
-      return 'clear';
-    }
-  });
   const [showCounterOpsDrawer, setShowCounterOpsDrawer] = useState(false);
-  const [speakingOrderId, setSpeakingOrderId] = useState<string | null>(null);
   const seenOrderIdsRef = useRef<Set<string> | null>(null);
   const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
   const [confirmClearCompleted, setConfirmClearCompleted] = useState(false);
@@ -477,22 +456,12 @@ export function AdminDashboard({
   const [newCatEn, setNewCatEn] = useState('');
   const [savingCategoryPresets, setSavingCategoryPresets] = useState(false);
 
-  // Unpaid walk-away voice alert studio & auto watcher
-  const [showVoiceStudio, setShowVoiceStudio] = useState(false);
-  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [voiceTextDraft, setVoiceTextDraft] = useState(shopSettings.unpaidVoiceAlertText || '');
-  const [savingVoiceConfig, setSavingVoiceConfig] = useState(false);
+  // Unpaid walk-away chime watcher
   const [alertingOrderId, setAlertingOrderId] = useState<string | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const recordChunksRef = useRef<Blob[]>([]);
-  const recordTimerRef = useRef<number | null>(null);
   const autoAlertedAtRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     setDraft(shopSettings);
-    setVoiceTextDraft(shopSettings.unpaidVoiceAlertText || '');
     const nextTables = Math.min(100, Math.max(1, Number(shopSettings.tableCount) || 10));
     setQrTableCount(nextTables);
   }, [shopSettings]);
@@ -504,10 +473,6 @@ export function AdminDashboard({
     }, 20000);
     return () => {
       window.clearInterval(timer);
-      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
-      if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((tr) => tr.stop());
-      }
       stopUnpaidVoiceAlert();
     };
   }, []);
@@ -524,36 +489,20 @@ export function AdminDashboard({
         if (now - lastAuto < 300_000) continue; // 5 min cooldown per order
         autoAlertedAtRef.current[ord.id] = now;
         const tbl = ord.customer?.tableNum;
-        playUnpaidVoiceAlert({
-          audioDataUri: shopSettings.unpaidVoiceAlertAudio,
-          text: shopSettings.unpaidVoiceAlertText,
-          lang,
-          tableNum: tbl,
-          amountUsd: ord.grandTotal,
-          customerName: ord.customer?.name,
-        });
+        playUnpaidChime();
         onToast(
           isEn
-            ? `🔊 Unpaid reminder: ${ord.id}${tbl ? ` (Table ${tbl})` : ''} · $${Number(ord.grandTotal || 0).toFixed(2)}`
-            : `🔊 ដាស់តឿនភ្ញៀវភ្លេចគិតលុយ៖ ${ord.id}${tbl ? ` (តុលេខ ${tbl})` : ''} · $${Number(ord.grandTotal || 0).toFixed(2)}`
+            ? `🔔 Unpaid reminder: ${ord.id}${tbl ? ` (Table ${tbl})` : ''} · $${Number(ord.grandTotal || 0).toFixed(2)}`
+            : `🔔 ដាស់តឿនភ្ញៀវមិនទាន់គិតលុយ៖ ${ord.id}${tbl ? ` (តុលេខ ${tbl})` : ''} · $${Number(ord.grandTotal || 0).toFixed(2)}`
         );
         break;
       }
     };
     const interval = window.setInterval(checkUnpaidWalkAway, 15000);
     return () => window.clearInterval(interval);
-  }, [
-    shopSettings.unpaidAutoAlertEnabled,
-    shopSettings.unpaidAlertMinutes,
-    shopSettings.unpaidVoiceAlertAudio,
-    shopSettings.unpaidVoiceAlertText,
-    orders,
-    lang,
-    isEn,
-    onToast,
-  ]);
+  }, [shopSettings.unpaidAutoAlertEnabled, shopSettings.unpaidAlertMinutes, orders, isEn, onToast]);
 
-  // Announce genuinely new incoming orders aloud with drink names & table number
+  // Play single crisp notification chime + show summary toast when a genuinely new order arrives
   useEffect(() => {
     if (seenOrderIdsRef.current === null) {
       seenOrderIdsRef.current = new Set(orders.map((o) => o.id));
@@ -564,86 +513,36 @@ export function AdminDashboard({
     for (const o of orders) seen.add(o.id);
     if (newlyArrived.length === 0) return;
 
-    if (voiceOrdersEnabled) {
-      newlyArrived.slice(0, 3).forEach((ord) => {
-        const spokenSummary = buildOrderAnnouncementText(ord, lang);
-        onToast(`🔊 ${spokenSummary}`);
-        announceNewOrderVoice({
-          order: ord,
-          lang,
-          adminToken,
-          playChime: true,
-          customText: spokenSummary,
-          voiceName: orderVoiceName,
-          clarityMode: orderVoicePace,
-        }).catch(() => {});
-      });
+    if (soundAlertEnabled) {
+      playAdminAlertSound();
     }
-  }, [orders, voiceOrdersEnabled, orderVoiceName, orderVoicePace, lang, adminToken, onToast]);
+    const firstOrd = newlyArrived[0];
+    const locLabel =
+      firstOrd?.type === 'dinein'
+        ? `${isEn ? 'Table' : 'តុលេខ'} ${firstOrd.customer?.tableNum || 1}`
+        : isEn
+          ? 'Delivery'
+          : 'ដឹកជញ្ជូន';
+    onToast(
+      newlyArrived.length > 1
+        ? isEn
+          ? `🔔 ${newlyArrived.length} new orders received!`
+          : `🔔 មានការកម្ម៉ង់ថ្មីចំនួន ${newlyArrived.length} ចូល!`
+        : isEn
+          ? `🔔 New order (${locLabel}): ${firstOrd.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}`
+          : `🔔 មានការកម្ម៉ង់ថ្មី (${locLabel})៖ ${firstOrd.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}`
+    );
+  }, [orders, soundAlertEnabled, isEn, onToast]);
 
-  const handleSpeakOrder = async (ord: Order) => {
-    if (speakingOrderId === ord.id) return;
-    setSpeakingOrderId(ord.id);
-    setSoundPrimed(true);
-    try {
-      const summary = buildOrderAnnouncementText(ord, lang);
-      onToast(`🔊 ${summary}`);
-      await announceNewOrderVoice({
-        order: ord,
-        lang,
-        adminToken,
-        playChime: true,
-        customText: summary,
-        voiceName: orderVoiceName,
-        clarityMode: orderVoicePace,
-      });
-    } finally {
-      setSpeakingOrderId(null);
-    }
-  };
-
-  const handleSelectVoiceName = (nextVoice: OrderVoiceName) => {
-    setOrderVoiceName(nextVoice);
-    try {
-      localStorage.setItem('cafe_admin_voice_name_v1', nextVoice);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleSelectVoicePace = (nextPace: OrderVoicePace) => {
-    setOrderVoicePace(nextPace);
-    try {
-      localStorage.setItem('cafe_admin_voice_pace_v1', nextPace);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleTestOrderVoice = (voiceOverride?: OrderVoiceName, paceOverride?: OrderVoicePace) => {
+  const handleTestOrderAlertSound = () => {
     unlockAudio();
     setSoundPrimed(true);
-    const v = voiceOverride || orderVoiceName;
-    const p = paceOverride || orderVoicePace;
-    const sampleOrder = {
-      type: 'dinein' as const,
-      items: [
-        { name: isEn ? 'Iced Latte' : 'កាហ្វេទឹកដោះគោទឹកកក', qty: 2 },
-        { name: isEn ? 'Matcha Cream' : 'ម៉ាត់ឆា គ្រីម', qty: 1 },
-      ],
-      customer: { tableNum: 5 },
-    };
-    const msg = buildOrderAnnouncementText(sampleOrder, lang);
-    onToast(`🔊 ${msg}`);
-    announceNewOrderVoice({
-      order: sampleOrder,
-      lang,
-      adminToken,
-      playChime: true,
-      customText: msg,
-      voiceName: v,
-      clarityMode: p,
-    }).catch(() => {});
+    playAdminAlertSound();
+    onToast(
+      isEn
+        ? '🔔 Notification alert sound ready!'
+        : '🔔 សំឡេងសារជូនដំណឹងដំណើរការធម្មតា!'
+    );
   };
 
   const sampleDynamicKhqr = useMemo(
@@ -1269,133 +1168,6 @@ export function AdminDashboard({
       onToast(isEn ? '✓ Restored default categories' : '✓ បានស្តារប្រភេទមុខទំនិញដើមឡើងវិញ');
     } finally {
       setSavingCategoryPresets(false);
-    }
-  };
-
-  const handleStopVoiceRecording = () => {
-    if (recordTimerRef.current) {
-      window.clearInterval(recordTimerRef.current);
-      recordTimerRef.current = null;
-    }
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      try {
-        mediaRecorderRef.current.stop();
-      } catch {
-        // ignore
-      }
-    }
-    setIsRecordingVoice(false);
-  };
-
-  const handleStartVoiceRecording = async () => {
-    unlockAudio();
-    if (isRecordingVoice) {
-      handleStopVoiceRecording();
-      return;
-    }
-    if (
-      typeof navigator === 'undefined' ||
-      !navigator.mediaDevices?.getUserMedia ||
-      typeof MediaRecorder === 'undefined'
-    ) {
-      onToast(
-        isEn
-          ? 'Microphone recording is not supported on this browser — use custom voice text instead.'
-          : 'កម្មវិធីនេះមិនគាំទ្រការថតសំលេងទេ — អាចប្រើអត្ថបទអានសំលេងខាងក្រោមបាន!'
-      );
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaStreamRef.current = stream;
-      recordChunksRef.current = [];
-      const preferredMime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find(
-        (m) => {
-          try {
-            return MediaRecorder.isTypeSupported(m);
-          } catch {
-            return false;
-          }
-        }
-      );
-      const recorder = new MediaRecorder(
-        stream,
-        preferredMime
-          ? { mimeType: preferredMime, audioBitsPerSecond: 16000 }
-          : { audioBitsPerSecond: 16000 }
-      );
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) recordChunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        stream.getTracks().forEach((tr) => tr.stop());
-        mediaStreamRef.current = null;
-        if (recordTimerRef.current) {
-          window.clearInterval(recordTimerRef.current);
-          recordTimerRef.current = null;
-        }
-        setIsRecordingVoice(false);
-        const blob = new Blob(recordChunksRef.current, {
-          type: recorder.mimeType || preferredMime || 'audio/webm',
-        });
-        if (blob.size < 400) {
-          onToast(isEn ? 'Recording too short' : 'ការថតសំលេងខ្លីពេក សូមព្យាយាមម្តងទៀត');
-          return;
-        }
-        if (blob.size > 320_000) {
-          onToast(
-            isEn
-              ? 'Voice clip too large (>320KB) — keep under 12s.'
-              : 'ឯកសារសំលេងធំពេក — សូមថតខ្លីជាង 12 វិនាទី'
-          );
-          return;
-        }
-        const reader = new FileReader();
-        reader.onload = async () => {
-          const dataUri = typeof reader.result === 'string' ? reader.result : '';
-          if (!dataUri.startsWith('data:audio/')) return;
-          setSavingVoiceConfig(true);
-          try {
-            await persistShopSettingPatch({ unpaidVoiceAlertAudio: dataUri });
-            onToast(isEn ? '✓ Saved custom shop voice recording!' : '✓ បានរក្សាទុកសារសំលេងថតផ្ទាល់រួចរាល់!');
-          } finally {
-            setSavingVoiceConfig(false);
-          }
-        };
-        reader.readAsDataURL(blob);
-      };
-
-      recorder.start();
-      setIsRecordingVoice(true);
-      setRecordingSeconds(0);
-      recordTimerRef.current = window.setInterval(() => {
-        setRecordingSeconds((prev) => {
-          const next = prev + 1;
-          if (next >= 12) {
-            handleStopVoiceRecording();
-          }
-          return next;
-        });
-      }, 1000);
-    } catch {
-      setIsRecordingVoice(false);
-      onToast(
-        isEn
-          ? 'Could not access microphone — check browser permission.'
-          : 'មិនអាចបើកមីក្រូហ្វូនបានទេ — សូមអនុញ្ញាត Microphone ជាមុនសិន'
-      );
-    }
-  };
-
-  const handleSaveVoiceAlertConfig = async () => {
-    setSavingVoiceConfig(true);
-    try {
-      await persistShopSettingPatch({ unpaidVoiceAlertText: voiceTextDraft.trim() });
-      onToast(isEn ? '✓ Saved voice alert message!' : '✓ បានរក្សាទុកសារសំលេងដាស់តឿនរួចរាល់!');
-    } finally {
-      setSavingVoiceConfig(false);
     }
   };
 
@@ -2200,24 +1972,24 @@ export function AdminDashboard({
 
   const toggleSoundAlert = () => {
     unlockAudio();
-    const nextEnabled = soundPrimed ? !voiceOrdersEnabled : true;
-    setVoiceOrdersEnabled(nextEnabled);
+    const nextEnabled = soundPrimed ? !soundAlertEnabled : true;
+    setSoundAlertEnabled(nextEnabled);
     setSoundPrimed(true);
     try {
-      localStorage.setItem('cafe_admin_voice_orders_v1', nextEnabled ? '1' : '0');
+      localStorage.setItem('cafe_admin_sound_alert_v1', nextEnabled ? '1' : '0');
     } catch {
       // ignore storage errors
     }
 
     if (nextEnabled) {
-      handleTestOrderVoice();
+      playAdminAlertSound();
       onToast(
         isEn
-          ? '🔊 Live Voice Order Alerts ON (announces drinks & table #)'
-          : '🔊 បើកសំឡេងប្រកាសការកម្ម៉ង់ថ្មីហើយ (ប្រាប់ឈ្មោះភេសជ្ជៈ និងលេខតុ)'
+          ? '🔔 Notification alert sound ON'
+          : '🔔 បើកសំឡេងសារជូនដំណឹងពេលមានការកម្ម៉ង់ថ្មីហើយ'
       );
     } else {
-      onToast(isEn ? '🔇 Voice Order Alerts muted' : '🔇 បានបិទសំឡេងប្រកាសការកម្ម៉ង់បណ្តោះអាសន្ន');
+      onToast(isEn ? '🔇 Notification sound muted' : '🔇 បានបិទសំឡេងសារជូនដំណឹងបណ្តោះអាសន្ន');
     }
   };
 
@@ -2667,14 +2439,7 @@ export function AdminDashboard({
                   onClick={async () => {
                     setAlertingOrderId(o.id);
                     try {
-                      playUnpaidVoiceAlert({
-                        audioDataUri: shopSettings.unpaidVoiceAlertAudio,
-                        text: shopSettings.unpaidVoiceAlertText,
-                        lang,
-                        tableNum: cust.tableNum,
-                        amountUsd: o.grandTotal,
-                        customerName: cust.name,
-                      });
+                      playUnpaidChime();
                       await onSendUnpaidVoiceAlert(o);
                     } finally {
                       setAlertingOrderId(null);
@@ -2682,29 +2447,15 @@ export function AdminDashboard({
                   }}
                   className="min-h-[48px] bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold px-3.5 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
                 >
-                  <Volume2 className="w-4 h-4 shrink-0" />
-                  <span>{alertingOrderId === o.id ? '...' : isEn ? 'Remind Pay' : 'ហៅគិតលុយ'}</span>
+                  <BellRing className="w-4 h-4 shrink-0" />
+                  <span>{alertingOrderId === o.id ? '...' : isEn ? 'Remind Pay' : 'រំលឹកគិតលុយ'}</span>
                 </button>
               </div>
             )}
 
-            {/* Touch-Friendly Secondary Row (Speak, Receipt, Print, TG, Safe Delete) */}
+            {/* Touch-Friendly Secondary Row (Receipt, Print, TG, Safe Delete) */}
             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleSpeakOrder(o)}
-                  disabled={speakingOrderId === o.id}
-                  className="min-h-[44px] text-xs bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] border border-[#0D4A3E]/20 px-3 py-1.5 rounded-xl font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                  title={isEn ? 'Announce table & drinks aloud' : 'ហៅលេខតុ និងឈ្មោះភេសជ្ជៈជាសំឡេង'}
-                >
-                  {speakingOrderId === o.id ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <Volume2 className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span>{isEn ? 'Speak' : 'ហៅសំឡេង'}</span>
-                </button>
                 <button
                   type="button"
                   onClick={() => openOrderReceiptModal(o)}
@@ -2936,15 +2687,15 @@ export function AdminDashboard({
               type="button"
               onClick={toggleSoundAlert}
               className={`px-2.5 py-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                soundPrimed && voiceOrdersEnabled
+                soundPrimed && soundAlertEnabled
                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                  : !voiceOrdersEnabled
+                  : !soundAlertEnabled
                     ? 'bg-white/10 text-slate-300 border border-white/15'
                     : 'bg-amber-400 text-slate-900 hover:bg-amber-300'
               }`}
-              title={isEn ? 'Toggle & test voice order announcements' : 'បើក/បិទ សំឡេងប្រកាសការកម្ម៉ង់'}
+              title={isEn ? 'Toggle & test notification chime' : 'បើក/បិទ សំឡេងសារជូនដំណឹង'}
             >
-              {!voiceOrdersEnabled ? (
+              {!soundAlertEnabled ? (
                 <VolumeX className="w-3.5 h-3.5 shrink-0" />
               ) : soundPrimed ? (
                 <BellRing className="w-3.5 h-3.5 shrink-0" />
@@ -2952,17 +2703,17 @@ export function AdminDashboard({
                 <Volume2 className="w-3.5 h-3.5 shrink-0" />
               )}
               <span className="truncate">
-                {!voiceOrdersEnabled
+                {!soundAlertEnabled
                   ? isEn
-                    ? 'Voice Off'
+                    ? 'Muted'
                     : 'បិទសំលេង'
                   : soundPrimed
                     ? isEn
-                      ? 'Voice On'
-                      : 'ហៅតុបើក'
+                      ? 'Alert On'
+                      : 'សារបើក'
                     : isEn
-                      ? 'Voice'
-                      : 'សំលេងតុ'}
+                      ? 'Sound'
+                      : 'សំលេងសារ'}
               </span>
             </button>
             {onChangeLang && (
@@ -3020,16 +2771,16 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={toggleSoundAlert}
-              className={`lg:hidden px-2 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 ${
-                soundPrimed && voiceOrdersEnabled
+              className={`lg:hidden min-h-[36px] min-w-[36px] px-2 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
+                soundPrimed && soundAlertEnabled
                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                  : !voiceOrdersEnabled
+                  : !soundAlertEnabled
                     ? 'bg-slate-100 text-slate-500 border border-slate-200'
                     : 'bg-amber-400 text-slate-900'
               }`}
-              aria-label={isEn ? 'Voice Alerts' : 'សំលេងប្រកាសតុ'}
+              aria-label={isEn ? 'Notification Sound' : 'សំឡេងសារជូនដំណឹង'}
             >
-              {!voiceOrdersEnabled ? (
+              {!soundAlertEnabled ? (
                 <VolumeX className="w-3.5 h-3.5" />
               ) : soundPrimed ? (
                 <BellRing className="w-3.5 h-3.5" />
@@ -3287,56 +3038,43 @@ export function AdminDashboard({
           transition={{ duration: 0.2 }}
           className="space-y-4"
         >
-          {/* Primary Touch-Friendly Staff Counter & Voice Control Bar */}
+          {/* Primary Touch-Friendly Staff Counter & Notification Sound Bar */}
           <div className="bg-white border border-slate-200 rounded-2xl p-3 sm:p-4 space-y-3 shadow-xs">
-            {/* Row 1: Calm Voice Quick Switch + Expandable Settings & Counter Tools */}
+            {/* Row 1: Single Notification Chime Toggle + Test + Counter Tools */}
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2">
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={toggleSoundAlert}
-                  className={`col-span-2 sm:col-span-1 min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
-                    voiceOrdersEnabled
+                  className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap ${
+                    soundAlertEnabled
                       ? 'bg-[#0D4A3E] text-white hover:bg-[#09352C]'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200'
                   }`}
                 >
-                  {voiceOrdersEnabled ? (
+                  {soundAlertEnabled ? (
                     <BellRing className="w-4 h-4 text-amber-300 shrink-0" />
                   ) : (
                     <VolumeX className="w-4 h-4 shrink-0" />
                   )}
                   <span>
-                    {voiceOrdersEnabled
+                    {soundAlertEnabled
                       ? isEn
-                        ? 'Order Voice: ON'
-                        : 'សំឡេងហៅតុ៖ បើក'
+                        ? 'Alert Sound: ON'
+                        : 'សំឡេងសារ៖ បើក'
                       : isEn
-                        ? 'Order Voice: OFF'
-                        : 'សំឡេងហៅតុ៖ បិទ'}
+                        ? 'Alert Sound: OFF'
+                        : 'សំឡេងសារ៖ បិទ'}
                   </span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => handleTestOrderVoice()}
+                  onClick={handleTestOrderAlertSound}
                   className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#E8F2EF] hover:bg-[#d5ebe4] text-[#0D4A3E] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
                 >
                   <Play className="w-4 h-4 shrink-0" />
-                  <span>{isEn ? 'Test Voice' : 'សាកសំឡេង'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowVoiceControls((v) => !v)}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 border whitespace-nowrap transition-colors ${
-                    showVoiceControls
-                      ? 'bg-[#E8F2EF] border-[#0D4A3E]/30 text-[#0D4A3E]'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <Volume2 className="w-4 h-4 shrink-0" />
-                  <span>{isEn ? 'Voice Settings' : 'កែសំឡេង'}</span>
+                  <span>{isEn ? 'Test Sound' : 'សាកសំឡេង'}</span>
                 </button>
               </div>
 
@@ -3373,67 +3111,6 @@ export function AdminDashboard({
               </div>
             </div>
 
-            {showVoiceControls && (
-              <div className="pt-2.5 border-t border-slate-100 flex flex-wrap items-center gap-2.5">
-                <span className="text-xs font-bold text-slate-600">
-                  {isEn ? 'Speaker:' : 'សំឡេង៖'}
-                </span>
-                <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200">
-                  {(
-                    [
-                      ['Kore', isEn ? 'Female' : 'ស្រីច្បាស់'],
-                      ['Charon', isEn ? 'Male' : 'ប្រុសច្បាស់'],
-                      ['Puck', isEn ? 'Bright' : 'រស់រវើក'],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => {
-                        handleSelectVoiceName(id);
-                        handleTestOrderVoice(id, orderVoicePace);
-                      }}
-                      className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
-                        orderVoiceName === id
-                          ? 'bg-white text-[#0D4A3E] shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                <span className="text-xs font-bold text-slate-600 ml-1">
-                  {isEn ? 'Speed:' : 'ល្បឿន៖'}
-                </span>
-                <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200">
-                  {(
-                    [
-                      ['clear', isEn ? 'Extra Clear' : 'យឺត ច្បាស់'],
-                      ['normal', isEn ? 'Normal' : 'ធម្មតា'],
-                    ] as const
-                  ).map(([pace, label]) => (
-                    <button
-                      key={pace}
-                      type="button"
-                      onClick={() => {
-                        handleSelectVoicePace(pace);
-                        handleTestOrderVoice(orderVoiceName, pace);
-                      }}
-                      className={`min-h-[38px] px-3 py-1 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
-                        orderVoicePace === pace
-                          ? 'bg-white text-[#0D4A3E] shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             {showCounterOpsDrawer && (
               <div className="pt-3 border-t border-slate-100 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -3467,7 +3144,7 @@ export function AdminDashboard({
 
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold text-slate-500">
-                      {isEn ? `Unpaid Alert (${unpaidOrdersCount}):` : `ដាស់តឿនមិនទាន់បង់ (${unpaidOrdersCount}):`}
+                      {isEn ? `Unpaid Alert (${unpaidOrdersCount}):` : `រំលឹកមិនទាន់បង់ (${unpaidOrdersCount}):`}
                     </span>
                     <label className="min-h-[40px] inline-flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 cursor-pointer whitespace-nowrap">
                       <input
@@ -3497,121 +3174,17 @@ export function AdminDashboard({
                     <button
                       type="button"
                       onClick={() => {
-                        playUnpaidVoiceAlert({
-                          audioDataUri: shopSettings.unpaidVoiceAlertAudio,
-                          text: voiceTextDraft || shopSettings.unpaidVoiceAlertText,
-                          lang,
-                          tableNum: 1,
-                          amountUsd: 3.5,
-                        });
-                        onToast(isEn ? '🔊 Playing test unpaid alert' : '🔊 កំពុងសាកល្បងសារទារប្រាក់...');
+                        unlockAudio();
+                        playUnpaidChime();
+                        onToast(isEn ? '🔔 Playing unpaid alert chime' : '🔔 កំពុងសាកសំឡេងជូនដំណឹង...');
                       }}
                       className="min-h-[40px] bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold px-3 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap"
                     >
                       <Play className="w-3.5 h-3.5" />
-                      <span>{isEn ? 'Test' : 'សាក'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowVoiceStudio((prev) => !prev)}
-                      className={`min-h-[40px] text-xs font-bold px-3 py-1.5 rounded-xl inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
-                        showVoiceStudio
-                          ? 'bg-amber-500 text-white'
-                          : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200'
-                      }`}
-                    >
-                      <Mic className="w-3.5 h-3.5" />
-                      <span>{showVoiceStudio ? (isEn ? 'Hide Clip' : 'បិទ') : isEn ? 'Record Clip' : 'ថតសំឡេង'}</span>
+                      <span>{isEn ? 'Test Chime' : 'សាកសំឡេង'}</span>
                     </button>
                   </div>
                 </div>
-
-                {showVoiceStudio && (
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={savingVoiceConfig}
-                        onClick={handleStartVoiceRecording}
-                        className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors ${
-                          isRecordingVoice
-                            ? 'bg-red-600 hover:bg-red-700 text-white'
-                            : 'bg-[#0D4A3E] hover:bg-[#09352C] text-white'
-                        }`}
-                      >
-                        <Mic className="w-4 h-4" />
-                        <span>
-                          {isRecordingVoice
-                            ? isEn
-                              ? `Stop (${recordingSeconds}s / 12s)`
-                              : `ឈប់ថត (${recordingSeconds}s / 12s)`
-                            : isEn
-                              ? 'Record Shop Voice (12s)'
-                              : 'ថតសំលេងម្ចាស់ហាង (12s)'}
-                        </span>
-                      </button>
-                      {shopSettings.unpaidVoiceAlertAudio && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              playUnpaidVoiceAlert({
-                                audioDataUri: shopSettings.unpaidVoiceAlertAudio,
-                                speakFallback: false,
-                              })
-                            }
-                            className="min-h-[40px] bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1"
-                          >
-                            <Play className="w-3.5 h-3.5" />
-                            <span>{isEn ? 'Play Recording' : 'ស្តាប់សំលេងថត'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => persistShopSettingPatch({ unpaidVoiceAlertAudio: '' })}
-                            className="min-h-[40px] bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1"
-                          >
-                            <VolumeX className="w-3.5 h-3.5" />
-                            <span>{isEn ? 'Clear Clip' : 'លុបសំលេងថត'}</span>
-                          </button>
-                        </>
-                      )}
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-bold text-slate-600 block">
-                        {isEn
-                          ? 'Auto-Spoken Unpaid Reminder Text:'
-                          : 'អត្ថបទអានសំលេងទារប្រាក់ (ប្រើ {table} សម្រាប់តុ, {amount} សម្រាប់ទឹកប្រាក់)៖'}
-                      </label>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="text"
-                          value={voiceTextDraft}
-                          onChange={(e) => setVoiceTextDraft(e.target.value)}
-                          placeholder={
-                            isEn
-                              ? 'Excuse me Table {table}, please complete payment of ${amount}.'
-                              : 'សូមអភ័យទោស ភ្ញៀវតុលេខ {table} ភ្លេចទូទាត់ប្រាក់ {amount} ដុល្លារហើយ សូមមេត្តាគិតលុយផង!'
-                          }
-                          className="flex-1 min-w-0 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs"
-                        />
-                        <button
-                          type="button"
-                          disabled={savingVoiceConfig}
-                          onClick={handleSaveVoiceAlertConfig}
-                          className="min-h-[40px] bg-[#0D4A3E] hover:bg-[#09352C] text-white px-4 py-2 rounded-xl text-xs font-bold shrink-0"
-                        >
-                          {savingVoiceConfig
-                            ? isEn
-                              ? 'Saving...'
-                              : 'កំពុងរក្សាទុក...'
-                            : isEn
-                              ? 'Save Text'
-                              : 'រក្សាទុក'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 

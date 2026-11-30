@@ -87,7 +87,7 @@ import {
   initAudioUnlocker,
   playAdminAlertSound,
   playOrderConfirmedSound,
-  playUnpaidVoiceAlert,
+  playUnpaidChime,
   stopUnpaidVoiceAlert,
   unlockAudio,
 } from './utils/sound';
@@ -717,14 +717,7 @@ export default function App() {
               amountUsd: o.grandTotal,
               customerName: o.customer?.name,
             });
-            playUnpaidVoiceAlert({
-              audioDataUri: latestSettings.unpaidVoiceAlertAudio,
-              text: latestSettings.unpaidVoiceAlertText,
-              lang,
-              tableNum: o.customer?.tableNum,
-              amountUsd: o.grandTotal,
-              customerName: o.customer?.name,
-            });
+            playUnpaidChime();
             setLiveUnpaidAlert({
               orderId: o.id,
               tableNum: o.customer?.tableNum,
@@ -2021,20 +2014,11 @@ export default function App() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  playUnpaidVoiceAlert({
-                    audioDataUri: shopSettings.unpaidVoiceAlertAudio,
-                    text: shopSettings.unpaidVoiceAlertText,
-                    lang,
-                    tableNum: liveUnpaidAlert.tableNum,
-                    amountUsd: liveUnpaidAlert.amountUsd,
-                    customerName: liveUnpaidAlert.customerName,
-                  })
-                }
+                onClick={() => playUnpaidChime()}
                 className="bg-amber-300 hover:bg-amber-200 text-slate-900 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5"
               >
                 <Volume2 className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Play Voice Again' : '🔊 ស្តាប់សារសំលេង'}</span>
+                <span>{isEn ? 'Alert Sound' : '🔔 បន្លឺសំឡេង'}</span>
               </button>
               <button
                 type="button"
