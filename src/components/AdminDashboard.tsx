@@ -3465,7 +3465,7 @@ export function AdminDashboard({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       if (!reportOrders.length) {
                         onToast(
                           isEn
@@ -3474,20 +3474,29 @@ export function AdminDashboard({
                         );
                         return;
                       }
-                      exportSalesWorkbookXlsx({
-                        shopName: shopSettings.shopName || shopSettings.brandTitle,
-                        brandTitle: shopSettings.brandTitle,
-                        lang,
-                        rangeLabel: reportRange,
-                        orders: reportOrders,
-                        topItems: salesReportSummary.topItems,
-                        khrRate: Math.max(100, Number(shopSettings.khqrKhrRate) || 4100),
-                      });
-                      onToast(
-                        isEn
-                          ? '✓ Exported formatted Sales Excel (.xlsx)!'
-                          : '✓ បានទាញយករបាយការណ៍លក់ Excel (.xlsx) យ៉ាងស្អាត!'
-                      );
+                      try {
+                        await exportSalesWorkbookXlsx({
+                          shopName: shopSettings.shopName || shopSettings.brandTitle,
+                          brandTitle: shopSettings.brandTitle,
+                          logoImg: shopSettings.logoImg,
+                          lang,
+                          rangeLabel: reportRange,
+                          orders: reportOrders,
+                          topItems: salesReportSummary.topItems,
+                          khrRate: Math.max(100, Number(shopSettings.khqrKhrRate) || 4100),
+                        });
+                        onToast(
+                          isEn
+                            ? '✓ Exported formatted Sales Excel (.xlsx)!'
+                            : '✓ បានទាញយករបាយការណ៍លក់ Excel (.xlsx) យ៉ាងស្អាត!'
+                        );
+                      } catch {
+                        onToast(
+                          isEn
+                            ? 'Could not export Sales Excel. Please try again.'
+                            : 'មិនអាចទាញយករបាយការណ៍ Excel បានទេ សូមព្យាយាមម្តងទៀត!'
+                        );
+                      }
                     }}
                     className="bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-3.5 py-2 rounded-xl flex items-center gap-1.5"
                   >

@@ -785,7 +785,7 @@ export function AdminFinanceTab({
     setSearchQuery('');
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     if (periodLedgerRows.length === 0 && periodOrders.length === 0) {
       onToast(
         isEn
@@ -794,26 +794,35 @@ export function AdminFinanceTab({
       );
       return;
     }
-    exportFinanceWorkbookXlsx({
-      shopName: shopSettings.shopName || shopSettings.brandTitle,
-      brandTitle: shopSettings.brandTitle,
-      lang,
-      periodLabel: dateRange.label,
-      khrRate,
-      includeOrders,
-      verifiedOrdersOnly,
-      orders: periodOrders,
-      manualEntries: periodManualEntries,
-      ledgerRows: filteredRows,
-      summary: financialSummary,
-      expenseCategories: financialSummary.expenseCategories,
-      incomeCategories: financialSummary.incomeCategories,
-    });
-    onToast(
-      isEn
-        ? '✓ Downloaded formatted Excel (.xlsx) report!'
-        : '✓ បានទាញយកតារាង Excel (.xlsx) យ៉ាងស្អាតជោគជ័យ!'
-    );
+    try {
+      await exportFinanceWorkbookXlsx({
+        shopName: shopSettings.shopName || shopSettings.brandTitle,
+        brandTitle: shopSettings.brandTitle,
+        logoImg: shopSettings.logoImg,
+        lang,
+        periodLabel: dateRange.label,
+        khrRate,
+        includeOrders,
+        verifiedOrdersOnly,
+        orders: periodOrders,
+        manualEntries: periodManualEntries,
+        ledgerRows: filteredRows,
+        summary: financialSummary,
+        expenseCategories: financialSummary.expenseCategories,
+        incomeCategories: financialSummary.incomeCategories,
+      });
+      onToast(
+        isEn
+          ? '✓ Downloaded formatted Excel (.xlsx) report!'
+          : '✓ បានទាញយកតារាង Excel (.xlsx) យ៉ាងស្អាតជោគជ័យ!'
+      );
+    } catch {
+      onToast(
+        isEn
+          ? 'Could not export Excel report. Please try again.'
+          : 'មិនអាចទាញយកតារាង Excel បានទេ សូមព្យាយាមម្តងទៀត!'
+      );
+    }
   };
 
   const handleExportCsv = () => {
