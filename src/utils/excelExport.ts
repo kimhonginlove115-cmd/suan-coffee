@@ -606,7 +606,7 @@ function buildLogoDrawingXml(sheet: SheetSpec): string {
   const rowOff = Math.max(57150, Math.round((bannerHeightEmu - logoSizeEmu) / 2));
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/spreadsheetml/2006/drawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <xdr:oneCellAnchor>
     <xdr:from>
       <xdr:col>0</xdr:col>
@@ -617,11 +617,11 @@ function buildLogoDrawingXml(sheet: SheetSpec): string {
     <xdr:ext cx="${logoSizeEmu}" cy="${logoSizeEmu}"/>
     <xdr:pic>
       <xdr:nvPicPr>
-        <xdr:cNvPr id="2" name="Shop Logo"/>
+        <xdr:cNvPr id="1" name="Shop Logo"/>
         <xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr>
       </xdr:nvPicPr>
       <xdr:blipFill>
-        <a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId1"/>
+        <a:blip r:embed="rId1"/>
         <a:stretch><a:fillRect/></a:stretch>
       </xdr:blipFill>
       <xdr:spPr>
