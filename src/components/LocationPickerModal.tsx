@@ -262,6 +262,15 @@ export function LocationPickerModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, purpose]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   const switchStyle = (mode: 'street' | 'satellite') => {
     setMapStyle(mode);
     if (!mapRef.current) return;
@@ -367,7 +376,7 @@ export function LocationPickerModal({
     const directCoords = extractCoordsFromMapText(q);
     if (directCoords) {
       jumpTo(directCoords.lat, directCoords.lng);
-      onToast('✓ បាននាំទៅកាន់ទីតាំងកូអរដោនេ!');
+      onToast(isEn ? '✓ Jumped to coordinates!' : '✓ បាននាំទៅកាន់ទីតាំងកូអរដោនេ!');
       return;
     }
 
@@ -390,10 +399,13 @@ export function LocationPickerModal({
         if (!isMountedRef.current) return;
         if (res.ok && data?.ok && typeof data.lat === 'number' && typeof data.lng === 'number') {
           jumpTo(data.lat, data.lng);
-          onToast('✓ បានបើកទីតាំងពី Link Google Maps!');
+          onToast(isEn ? '✓ Opened location from Google Maps link!' : '✓ បានបើកទីតាំងពី Link Google Maps!');
           return;
         }
-        onToast(data?.error || 'មិនអាចទាញកូអរដោនេពី Link នេះបានទេ!');
+        onToast(
+          data?.error ||
+            (isEn ? 'Could not extract coordinates from this link!' : 'មិនអាចទាញកូអរដោនេពី Link នេះបានទេ!')
+        );
         return;
       }
 
@@ -459,11 +471,19 @@ export function LocationPickerModal({
           setSuggestions(found);
         }
       } else {
-        onToast('រកមិនឃើញទីតាំងនេះទេ! សាកវាយជាភាសាអង់គ្លេស ឬអូសផែនទី');
+        onToast(
+          isEn
+            ? 'Location not found! Try searching in English or drag the map pin.'
+            : 'រកមិនឃើញទីតាំងនេះទេ! សាកវាយជាភាសាអង់គ្លេស ឬអូសផែនទី'
+        );
       }
     } catch {
       if (isMountedRef.current) {
-        onToast('មិនអាចស្វែងរកទីតាំងបានទេ សូមអូសផែនទី!');
+        onToast(
+          isEn
+            ? 'Could not search location — please drag the map pin manually.'
+            : 'មិនអាចស្វែងរកទីតាំងបានទេ សូមអូសផែនទី!'
+        );
       }
     } finally {
       if (isMountedRef.current) setSearching(false);
@@ -482,7 +502,11 @@ export function LocationPickerModal({
       setSearchQuery(cleaned);
       await runSearchOrResolve(cleaned);
     } else {
-      onToast('សូមចុច Paste ក្នុងប្រអប់ស្វែងរកខាងឆ្វេង រួចចុច «រក»');
+      onToast(
+        isEn
+          ? 'Please paste the map link into the search box above and tap Find.'
+          : 'សូមចុច Paste ក្នុងប្រអប់ស្វែងរកខាងឆ្វេង រួចចុច «រក»'
+      );
     }
   };
 
@@ -510,6 +534,9 @@ export function LocationPickerModal({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
           className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-[60] flex items-end sm:items-center justify-center"
         >
           <motion.div

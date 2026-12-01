@@ -239,8 +239,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setTgQrDataUrl('');
       setTgStep('awaiting_start');
       setTgRemainingSec(0);
+      return;
     }
-  }, [isOpen]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   // Countdown timer for active Telegram verification link
   useEffect(() => {

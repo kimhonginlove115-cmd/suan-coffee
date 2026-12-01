@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import QRCode from 'qrcode';
 import { Check, Download, Loader2, MapPin, Phone, QrCode, ReceiptText, Search, ShieldCheck, Star, Volume2, X } from 'lucide-react';
 import type { AppLang, Order, ShopSettings } from '../types';
+import { CAFE_ASSETS, handleImgFallback, resolveAssetUrl } from '../utils/cafeUtils';
 import { buildDynamicKhqr, downloadBrandedKhqrPng } from '../utils/khqr';
 import { getOrderStatusText } from '../utils/i18n';
 
@@ -41,6 +42,15 @@ export function ReceiptModal({
     }
     setShowPayNowQr(Boolean(!order.paymentVerified && (order.payment === 'KHQR / ABA' || order.unpaidAlertAt)));
   }, [order]);
+
+  useEffect(() => {
+    if (!order) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [order, onClose]);
 
   const hasKhqrSource = Boolean(shopSettings.khqrPayload || shopSettings.khqrBakongId || shopSettings.khqrImg);
 
@@ -83,6 +93,9 @@ export function ReceiptModal({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClose();
+          }}
           className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm z-[75] flex items-center justify-center p-4"
         >
           <motion.div
@@ -90,8 +103,16 @@ export function ReceiptModal({
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.95, opacity: 0 }}
             transition={{ type: 'spring', damping: 24, stiffness: 300 }}
-            className="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3 shadow-2xl text-center max-h-[90dvh] overflow-y-auto"
+            className="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3 shadow-2xl text-center max-h-[90dvh] overflow-y-auto relative"
           >
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={isEn ? 'Close' : 'បិទ'}
+              className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600"
+            >
+              <X className="w-4 h-4" />
+            </button>
             <motion.div
               initial={{ scale: 0.5 }}
               animate={{ scale: 1 }}
@@ -269,8 +290,10 @@ export function ReceiptModal({
                 ) : shopSettings.khqrImg ? (
                   <div className="space-y-1">
                     <img
-                      src={shopSettings.khqrImg}
+                      src={resolveAssetUrl(shopSettings.khqrImg, CAFE_ASSETS.logoEmblem)}
                       alt="Shop KHQR"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => handleImgFallback(e, CAFE_ASSETS.logoEmblem)}
                       className="w-40 h-40 object-contain mx-auto rounded-xl border border-slate-200 bg-white p-1"
                     />
                     <p className="text-[11px] font-bold text-slate-600">
@@ -405,6 +428,15 @@ export function OrderTrackerModal({
   const isEn = lang === 'en';
   const [filterMode, setFilterMode] = useState<'active' | 'all'>('all');
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   const filteredOrders = useMemo(() => {
     const q = query.trim().toLowerCase();

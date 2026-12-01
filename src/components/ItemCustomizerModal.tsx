@@ -9,7 +9,9 @@ interface ItemCustomizerModalProps {
   lang?: AppLang;
   item: MenuItem | null;
   toppings: Topping[];
+  existingCartQty?: number;
   onClose: () => void;
+  onToast?: (msg: string) => void;
   onAddToCart: (payload: {
     name: string;
     img: string;
@@ -23,7 +25,9 @@ export function ItemCustomizerModal({
   lang = 'km',
   item,
   toppings,
+  existingCartQty = 0,
   onClose,
+  onToast,
   onAddToCart,
 }: ItemCustomizerModalProps) {
   const isEn = lang === 'en';
@@ -36,6 +40,8 @@ export function ItemCustomizerModal({
   const [selectedToppings, setSelectedToppings] = useState<string[]>([]);
   const [note, setNote] = useState('');
 
+  const remainingStock = useMemoOrNull(item, existingCartQty);
+
   useEffect(() => {
     if (!item) return;
     setQty(1);
@@ -47,6 +53,15 @@ export function ItemCustomizerModal({
     setSelectedToppings([]);
     setNote('');
   }, [item]);
+
+  useEffect(() => {
+    if (!item) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [item, onClose]);
 
   const isDrink = item ? item.type !== 'food' : true;
   const basePrice = item ? getDiscountedPrice(item) : 0;
@@ -63,8 +78,18 @@ export function ItemCustomizerModal({
     setSelectedToppings((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const maxAllowedQty = remainingStock !== null ? remainingStock : 99;
+
   const handleConfirm = () => {
     if (!item) return;
+    if (remainingStock !== null && remainingStock <= 0) {
+      onToast?.(
+        isEn
+          ? `Maximum available stock for ${getMenuName(item, lang)} is already in your cart.`
+          : `ចំនួនស្តុក ${getMenuName(item, lang)} ទាំងអស់ត្រូវបានដាក់ក្នុងកន្ត្រករួចហើយ!`
+      );
+      return;
+    }
     let options = '';
     if (isDrink) {
       const szLabel = size.split('|')[0];
@@ -109,7 +134,7 @@ export function ItemCustomizerModal({
     onAddToCart({
       name: getMenuName(item, lang),
       img: resolveAssetUrl(item.img, CAFE_ASSETS.icedLatte),
-      qty: Math.min(99, Math.max(1, qty)),
+      qty: Math.min(maxAllowedQty, Math.max(1, qty)),
       unitPrice,
       options,
     });
@@ -354,9 +379,20 @@ export function ItemCustomizerModal({
                 <span className="px-3 text-sm font-bold font-mono-num">{qty}</span>
                 <button
                   type="button"
-                  onClick={() => setQty((q) => q + 1)}
+                  disabled={qty >= maxAllowedQty}
+                  onClick={() => {
+                    if (qty >= maxAllowedQty) {
+                      onToast?.(
+                        isEn
+                          ? `Only ${maxAllowedQty} available to add.`
+                          : `អាចបន្ថែមបានច្រើនបំផុត ${maxAllowedQty} ប៉ុណ្ណោះ!`
+                      );
+                      return;
+                    }
+                    setQty((q) => Math.min(maxAllowedQty, q + 1));
+                  }}
                   aria-label={isEn ? 'Increase quantity' : 'បន្ថែមចំនួន'}
-                  className="min-h-[42px] px-3 text-slate-700 hover:bg-slate-50 rounded-r-xl"
+                  className="min-h-[42px] px-3 text-slate-700 hover:bg-slate-50 rounded-r-xl disabled:opacity-40"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -364,10 +400,15 @@ export function ItemCustomizerModal({
 
               <button
                 type="button"
+                disabled={remainingStock !== null && remainingStock <= 0}
                 onClick={handleConfirm}
-                className="flex-1 bg-[#0D4A3E] hover:bg-[#09352C] text-white font-bold py-3 rounded-xl text-sm font-mono-num transition-colors active:scale-[0.98]"
+                className="flex-1 bg-[#0D4A3E] hover:bg-[#09352C] disabled:bg-slate-300 text-white font-bold py-3 rounded-xl text-sm font-mono-num transition-colors active:scale-[0.98]"
               >
-                {isEn ? 'Add to Cart' : 'ដាក់កន្ត្រក'} · ${(unitPrice * qty).toFixed(2)}
+                {remainingStock !== null && remainingStock <= 0
+                  ? isEn
+                    ? 'Stock Limit Reached'
+                    : 'ពេញស្តុកហើយ'
+                  : `${isEn ? 'Add to Cart' : 'ដាក់កន្ត្រក'} · $${(unitPrice * qty).toFixed(2)}`}
               </button>
             </div>
           </motion.div>
@@ -375,4 +416,9 @@ export function ItemCustomizerModal({
       )}
     </AnimatePresence>
   );
+}
+
+function useMemoOrNull(item: MenuItem | null, existingCartQty: number): number | null {
+  if (!item || typeof item.stockQty !== 'number' || !Number.isFinite(item.stockQty)) return null;
+  return Math.max(0, Math.round(item.stockQty) - Math.max(0, Math.round(existingCartQty)));
 }

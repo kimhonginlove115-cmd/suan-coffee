@@ -265,6 +265,15 @@ export function CartModal({
     }
   }, [initialTableNum, isTableLocked, maxTableCount]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   const updateTableNumber = useCallback(
     (next: number) => {
       if (isTableLocked) return;
@@ -963,6 +972,12 @@ export function CartModal({
                   type="text"
                   value={promoInput}
                   onChange={(e) => setPromoInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleApplyPromo();
+                    }
+                  }}
                   placeholder={isEn ? 'Promo Code' : 'លេខកូដបញ្ចុះតម្លៃ (Promo Code)'}
                   className="flex-1 border border-slate-200 rounded-xl px-3 py-2 text-base sm:text-xs uppercase focus:outline-none focus:border-[#0D4A3E]"
                 />
@@ -1418,9 +1433,10 @@ export function CartModal({
                       </span>
                     </p>
                     <img
-                      src={shopSettings.khqrImg}
+                      src={resolveAssetUrl(shopSettings.khqrImg, CAFE_ASSETS.logoEmblem)}
                       alt="KHQR Code"
                       referrerPolicy="no-referrer"
+                      onError={(e) => handleImgFallback(e, CAFE_ASSETS.logoEmblem)}
                       className="w-36 h-36 mx-auto rounded-xl object-contain bg-white border p-1"
                     />
                   </div>

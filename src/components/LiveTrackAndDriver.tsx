@@ -130,6 +130,15 @@ export function LiveTrackModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [Boolean(order)]);
 
+  useEffect(() => {
+    if (!order) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [order, onClose]);
+
   const switchStyle = (mode: 'street' | 'satellite') => {
     setMapStyle(mode);
     if (!mapRef.current) return;

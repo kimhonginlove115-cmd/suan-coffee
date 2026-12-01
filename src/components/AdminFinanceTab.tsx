@@ -302,6 +302,18 @@ export function AdminFinanceTab({
     return () => window.clearTimeout(t);
   }, [confirmDeleteId]);
 
+  useEffect(() => {
+    if (!showForm) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        setShowForm(false);
+        setEditingId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [showForm, saving]);
+
   const activePresets = formType === 'expense' ? EXPENSE_PRESETS : INCOME_PRESETS;
 
   const openNewForm = (targetType: FinanceEntryType, preset?: CategoryPresetItem) => {
@@ -319,9 +331,8 @@ export function AdminFinanceTab({
     setFormNote('');
     setShowForm(true);
     window.setTimeout(() => {
-      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       amountInputRef.current?.focus();
-    }, 60);
+    }, 80);
   };
 
   const handleEditEntry = (entry: FinanceEntry) => {
@@ -341,9 +352,6 @@ export function AdminFinanceTab({
     setFormPayment(entry.paymentMethod || 'Cash');
     setFormNote(entry.note || '');
     setShowForm(true);
-    window.setTimeout(() => {
-      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 60);
   };
 
   const handleDuplicateEntry = (entry: FinanceEntry) => {
@@ -369,9 +377,8 @@ export function AdminFinanceTab({
         : 'បានចម្លងទិន្នន័យមកថ្ងៃនេះ — កែប្រែរួចចុចរក្សាទុក'
     );
     window.setTimeout(() => {
-      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       amountInputRef.current?.focus();
-    }, 60);
+    }, 80);
   };
 
   const handleSaveEntry = async (e: React.FormEvent) => {
@@ -1022,76 +1029,108 @@ export function AdminFinanceTab({
     const isConfirmingDel = confirmDeleteId === row.id;
 
     return (
-      <div key={`${row.source}-${row.isArchivedOrder ? 'arch-' : ''}${row.id}`} className="p-3.5 space-y-2">
-        <div className="flex items-start justify-between gap-2.5">
-          <div className="min-w-0">
-            <p className="text-xs font-bold text-slate-900 leading-snug">{row.title}</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              <span className="font-mono-num tabular-nums">{row.date}</span> · {row.category} · {row.paymentMethod}
-            </p>
-            {row.note && <p className="text-[11px] text-slate-400 mt-0.5">{row.note}</p>}
+      <div key={`${row.source}-${row.isArchivedOrder ? 'arch-' : ''}${row.id}`} className="p-3.5 space-y-2.5 bg-white">
+        <div className="flex items-start gap-2.5">
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+              isIncome ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-600'
+            }`}
+          >
+            {isIncome ? <ArrowUpRight className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />}
           </div>
-          <div className="text-right shrink-0">
-            <p
-              className={`text-sm font-bold font-mono-num tabular-nums ${
-                isIncome ? 'text-emerald-700' : 'text-rose-600'
-              }`}
-            >
-              {isIncome ? '+' : '-'}${row.amount.toFixed(2)}
-            </p>
-            <p className="text-[10px] text-slate-400 font-mono-num tabular-nums">
-              {Math.round(row.amount * khrRate).toLocaleString()} ៛
-            </p>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[13px] font-bold text-slate-900 leading-snug break-words">{row.title}</p>
+                <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  <span>{row.category}</span>
+                  <span className="text-slate-300 mx-1">·</span>
+                  <span>{row.paymentMethod}</span>
+                  {!groupByDate && (
+                    <>
+                      <span className="text-slate-300 mx-1">·</span>
+                      <span className="font-mono-num tabular-nums">{row.date}</span>
+                    </>
+                  )}
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <p
+                  className={`text-[15px] font-extrabold font-mono-num tabular-nums leading-tight ${
+                    isIncome ? 'text-emerald-700' : 'text-rose-600'
+                  }`}
+                >
+                  {isIncome ? '+' : '-'}${row.amount.toFixed(2)}
+                </p>
+                <p className="text-[10px] text-slate-400 font-mono-num tabular-nums mt-0.5">
+                  {Math.round(row.amount * khrRate).toLocaleString()} ៛
+                </p>
+              </div>
+            </div>
+            {row.note && (
+              <p className="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-snug">{row.note}</p>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-1">
-          <span className={`text-[11px] ${row.isArchivedOrder ? 'text-[#0D4A3E] font-semibold' : 'text-slate-400'}`}>
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <span
+            className={`text-[11px] truncate ${
+              row.isArchivedOrder ? 'text-[#0D4A3E] font-semibold' : 'text-slate-400'
+            }`}
+          >
             {row.isArchivedOrder
               ? isEn
-                ? 'Saved from Deleted Order'
+                ? 'Saved Order'
                 : 'រក្សាទុកពី Order'
               : row.source === 'order'
                 ? isEn
-                  ? 'Auto from Order'
+                  ? 'Order Sales'
                   : 'ស្វ័យប្រវត្តិពី Order'
                 : isEn
                   ? 'Book Entry'
                   : 'កត់ត្រាក្នុងសៀវភៅ'}
           </span>
+
           {entryRecord ? (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => handleEditEntry(entryRecord)}
-                className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
               >
-                {isEn ? 'Edit' : 'កែ'}
+                <Pencil className="w-3 h-3" />
+                <span>{isEn ? 'Edit' : 'កែ'}</span>
               </button>
               {!row.isArchivedOrder && (
                 <button
                   type="button"
                   onClick={() => handleDuplicateEntry(entryRecord)}
-                  className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                  className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
-                  {isEn ? 'Copy' : 'ចម្លង'}
+                  <Copy className="w-3 h-3" />
+                  <span>{isEn ? 'Copy' : 'ចម្លង'}</span>
                 </button>
               )}
               {isConfirmingDel ? (
                 <button
                   type="button"
                   onClick={() => handleDeleteEntry(entryRecord.id)}
-                  className="min-h-[36px] px-3 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold whitespace-nowrap shrink-0"
+                  disabled={deletingId === entryRecord.id}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-rose-600 text-white text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
-                  {isEn ? 'Confirm' : 'លុបមែន'}
+                  {deletingId === entryRecord.id ? '...' : isEn ? 'Confirm' : 'លុបមែន'}
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteId(entryRecord.id)}
-                  className="min-h-[36px] px-3 py-1 rounded-lg bg-rose-50 text-rose-600 text-[11px] font-semibold whitespace-nowrap shrink-0"
+                  aria-label={isEn ? 'Delete' : 'លុប'}
+                  className="min-h-[38px] min-w-[38px] px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
                 >
-                  {isEn ? 'Delete' : 'លុប'}
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Del' : 'លុប'}</span>
                 </button>
               )}
             </div>
@@ -1099,9 +1138,9 @@ export function AdminFinanceTab({
             <button
               type="button"
               onClick={() => onViewOrderReceipt(row.id)}
-              className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
-              <ReceiptText className="w-3 h-3" />
+              <ReceiptText className="w-3.5 h-3.5" />
               <span>{isEn ? 'Receipt' : 'វិក្កយបត្រ'}</span>
             </button>
           )}
@@ -1111,381 +1150,441 @@ export function AdminFinanceTab({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5 sm:space-y-4">
       {/* Top Action Header & 1-Tap Daily Quick Bookkeeping Strip */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-              <BookOpen className="w-5 h-5 text-[#0D4A3E] shrink-0" />
-              <span>{isEn ? 'Income & Expense Book' : 'សៀវភៅកត់ត្រាចំណូល និងចំណាយ'}</span>
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                <BookOpen className="w-5 h-5 text-[#0D4A3E] shrink-0" />
+                <span className="truncate">
+                  {isEn ? 'Income & Expense Book' : 'សៀវភៅចំណូល និងចំណាយ'}
+                </span>
+              </h2>
+              <span className="sm:hidden text-[11px] font-mono-num tabular-nums text-slate-500 whitespace-nowrap shrink-0">
+                $1 = {khrRate.toLocaleString()}៛
+              </span>
+            </div>
+            <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
               {isEn
                 ? 'Log daily shop expenses & extra income in USD or KHR, track daily net profit, and export Excel reports.'
                 : 'រៀបចំបញ្ជីចំណូល-ចំណាយប្រចាំថ្ងៃជាដុល្លារ ឬរៀល បូកសរុបចំណេញសុទ្ធស្វ័យប្រវត្តិ និងទាញយកតារាង Excel។'}
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full lg:w-auto">
-            <button
-              type="button"
-              onClick={() => openNewForm('expense')}
-              className="min-h-[44px] bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Add Expense' : 'កត់ចំណាយ'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openNewForm('income')}
-              className="min-h-[44px] bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-3.5 py-2.5 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Add Income' : 'កត់ចំណូល'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              className="min-h-[44px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold px-3.5 py-2.5 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-              <span>{isEn ? 'Excel (.xlsx)' : 'ទាញយក Excel (.xlsx)'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="min-h-[44px] bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold px-3 py-2.5 rounded-xl inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>CSV</span>
-            </button>
+          <div className="space-y-2 sm:space-y-0 sm:flex sm:flex-wrap sm:items-center sm:gap-2 shrink-0 w-full lg:w-auto">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openNewForm('expense')}
+                className="min-h-[48px] sm:min-h-[42px] bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-xs font-bold px-3.5 py-2.5 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>{isEn ? 'Add Expense' : 'កត់ចំណាយ'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openNewForm('income')}
+                className="min-h-[48px] sm:min-h-[42px] bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs sm:text-xs font-bold px-3.5 py-2.5 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 shadow-xs"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>{isEn ? 'Add Income' : 'កត់ចំណូល'}</span>
+              </button>
+            </div>
+            <div className="grid grid-cols-2 sm:flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="min-h-[42px] bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>{isEn ? 'Excel (.xlsx)' : 'តារាង Excel'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="min-h-[42px] bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold px-3 py-2 rounded-xl inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Export CSV' : 'ឯកសារ CSV'}</span>
+              </button>
+            </div>
           </div>
         </div>
 
         {/* 1-Click Daily Quick Templates */}
-        {!showForm && (
-          <div className="px-4 py-2.5 bg-slate-50/80 border-t border-slate-100 flex items-center gap-2 overflow-x-auto">
-            <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap shrink-0">
-              {isEn ? 'Quick Log:' : 'កត់រហ័ស៖'}
-            </span>
-            {QUICK_LAUNCH_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.labelEn}
-                type="button"
-                onClick={() => openNewForm(tpl.type, tpl)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
-                  tpl.type === 'expense'
-                    ? 'bg-white border-slate-200 text-slate-700 hover:border-rose-300 hover:text-rose-700'
-                    : 'bg-white border-slate-200 text-[#0D4A3E] hover:border-[#0D4A3E]'
-                }`}
-              >
-                <span>{tpl.type === 'expense' ? '−' : '+'}</span>
-                <span>{isEn ? tpl.labelEn : tpl.labelKm}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50/80 border-t border-slate-100 flex items-center gap-2 overflow-x-auto hide-scrollbar">
+          <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap shrink-0">
+            {isEn ? 'Quick Log:' : 'កត់រហ័ស៖'}
+          </span>
+          {QUICK_LAUNCH_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.labelEn}
+              type="button"
+              onClick={() => openNewForm(tpl.type, tpl)}
+              className={`min-h-[38px] px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                tpl.type === 'expense'
+                  ? 'bg-white border-slate-200 text-slate-700 hover:border-rose-300 hover:text-rose-700'
+                  : 'bg-white border-slate-200 text-[#0D4A3E] hover:border-[#0D4A3E]'
+              }`}
+            >
+              <span className={tpl.type === 'expense' ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'}>
+                {tpl.type === 'expense' ? '−' : '+'}
+              </span>
+              <span>{isEn ? tpl.labelEn : tpl.labelKm}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Quick Entry / Edit Form */}
+      {/* Add / Edit Modal (Bottom Sheet on Mobile, Centered Dialog on Desktop) */}
       {showForm && (
-        <div ref={formRef} className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-            <div>
-              <h3 className="font-bold text-sm text-slate-900">
-                {editingId
-                  ? isEn
-                    ? 'Edit Transaction'
-                    : 'កែប្រែប្រតិបត្តិការ'
-                  : formType === 'expense'
+        <div
+          className="fixed inset-0 z-[75] bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => {
+            if (!saving) {
+              setShowForm(false);
+              setEditingId(null);
+            }
+          }}
+        >
+          <div
+            ref={formRef}
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
+          >
+            {/* Mobile drag handle */}
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+              <div className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
+
+            {/* Sticky Modal Header */}
+            <div className="px-4 sm:px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-bold text-sm sm:text-base text-slate-900 truncate">
+                  {editingId
                     ? isEn
-                      ? 'Record New Expense'
-                      : 'កត់ត្រាចំណាយថ្មី'
-                    : isEn
-                      ? 'Record Additional Income'
-                      : 'កត់ត្រាចំណូលបន្ថែម'}
-              </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {isEn
-                  ? `Exchange rate: 1 USD = ${khrRate.toLocaleString()} KHR`
-                  : `អត្រាប្តូរប្រាក់៖ 1 USD = ${khrRate.toLocaleString()} ៛`}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setShowForm(false);
-                setEditingId(null);
-              }}
-              aria-label={isEn ? 'Close form' : 'បិទ'}
-              className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <form onSubmit={handleSaveEntry} className="space-y-4">
-            {/* Segmented Type Selector + Quick Date */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="inline-flex p-1 bg-slate-100 rounded-xl gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const first = EXPENSE_PRESETS[0];
-                    setFormType('expense');
-                    setFormCategory(isEn ? first.labelEn : first.labelKm);
-                    if (!titleEditedManuallyRef.current || !formTitle.trim()) {
-                      titleEditedManuallyRef.current = false;
-                      setFormTitle(isEn ? first.defaultTitleEn : first.defaultTitleKm);
-                    }
-                  }}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-                    formType === 'expense' ? 'bg-rose-600 text-white' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <ArrowDownRight className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Expense (-)' : 'ចំណាយ (-)'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const first = INCOME_PRESETS[0];
-                    setFormType('income');
-                    setFormCategory(isEn ? first.labelEn : first.labelKm);
-                    if (!titleEditedManuallyRef.current || !formTitle.trim()) {
-                      titleEditedManuallyRef.current = false;
-                      setFormTitle(isEn ? first.defaultTitleEn : first.defaultTitleKm);
-                    }
-                  }}
-                  className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-                    formType === 'income' ? 'bg-[#0D4A3E] text-white' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <ArrowUpRight className="w-3.5 h-3.5" />
-                  <span>{isEn ? 'Income (+)' : 'ចំណូល (+)'}</span>
-                </button>
+                      ? 'Edit Transaction'
+                      : 'កែប្រែប្រតិបត្តិការ'
+                    : formType === 'expense'
+                      ? isEn
+                        ? 'Record New Expense'
+                        : 'កត់ត្រាចំណាយថ្មី'
+                      : isEn
+                        ? 'Record Additional Income'
+                        : 'កត់ត្រាចំណូលបន្ថែម'}
+                </h3>
+                <p className="text-[11px] text-slate-500 font-mono-num tabular-nums mt-0.5">
+                  {isEn
+                    ? `Rate: 1 USD = ${khrRate.toLocaleString()} KHR`
+                    : `អត្រាប្តូរប្រាក់៖ 1 USD = ${khrRate.toLocaleString()} ៛`}
+                </p>
               </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setFormDate(todayStr)}
-                  className={`min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap shrink-0 ${
-                    formDate === todayStr
-                      ? 'bg-[#E8F2EF] border-[#0D4A3E]/40 text-[#0D4A3E]'
-                      : 'bg-white border-slate-200 text-slate-600'
-                  }`}
-                >
-                  {isEn ? 'Today' : 'ថ្ងៃនេះ'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFormDate(yesterdayStr)}
-                  className={`min-h-[36px] px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap shrink-0 ${
-                    formDate === yesterdayStr
-                      ? 'bg-[#E8F2EF] border-[#0D4A3E]/40 text-[#0D4A3E]'
-                      : 'bg-white border-slate-200 text-slate-600'
-                  }`}
-                >
-                  {isEn ? 'Yesterday' : 'ម្សិលមិញ'}
-                </button>
-                <input
-                  type="date"
-                  required
-                  value={formDate}
-                  onChange={(e) => setFormDate(e.target.value)}
-                  className="min-h-[36px] border border-slate-200 focus:border-[#0D4A3E] rounded-lg px-2.5 py-1.5 text-xs font-mono-num outline-none"
-                />
-              </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  setShowForm(false);
+                  setEditingId(null);
+                }}
+                aria-label={isEn ? 'Close form' : 'បិទ'}
+                className="w-10 h-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
-            {/* 1-Tap Quick Category Presets */}
-            <div className="space-y-1.5">
-              <p className="text-[11px] font-bold text-slate-600">
-                {isEn ? '1. Choose Category (auto-fills details):' : '១. ជ្រើសរើសប្រភេទ (ចុច ១ ដង បំពេញឈ្មោះអូតូ)៖'}
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {activePresets.map((p) => {
-                  const lbl = isEn ? p.labelEn : p.labelKm;
-                  const isActive = formCategory === lbl;
-                  return (
-                    <button
-                      key={p.labelEn}
-                      type="button"
-                      onClick={() => {
-                        setFormCategory(lbl);
-                        const wasAutoOrEmpty =
-                          !titleEditedManuallyRef.current ||
-                          !formTitle.trim() ||
-                          EXPENSE_PRESETS.some((x) => x.defaultTitleKm === formTitle || x.defaultTitleEn === formTitle) ||
-                          INCOME_PRESETS.some((x) => x.defaultTitleKm === formTitle || x.defaultTitleEn === formTitle);
-                        if (wasAutoOrEmpty) {
-                          titleEditedManuallyRef.current = false;
-                          setFormTitle(isEn ? p.defaultTitleEn : p.defaultTitleKm);
-                        }
-                        amountInputRef.current?.focus();
-                      }}
-                      className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                        isActive
-                          ? formType === 'expense'
-                            ? 'bg-rose-600 border-rose-600 text-white'
-                            : 'bg-[#0D4A3E] border-[#0D4A3E] text-white'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            {/* Scrollable Form Body */}
+            <form onSubmit={handleSaveEntry} className="flex flex-col flex-1 min-h-0">
+              <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+                {/* Expense / Income Type Switch */}
+                <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const first = EXPENSE_PRESETS[0];
+                      setFormType('expense');
+                      setFormCategory(isEn ? first.labelEn : first.labelKm);
+                      if (!titleEditedManuallyRef.current || !formTitle.trim()) {
+                        titleEditedManuallyRef.current = false;
+                        setFormTitle(isEn ? first.defaultTitleEn : first.defaultTitleKm);
+                      }
+                    }}
+                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 ${
+                      formType === 'expense' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <ArrowDownRight className="w-4 h-4 shrink-0" />
+                    <span>{isEn ? 'Expense (-)' : 'ចំណាយ (-)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const first = INCOME_PRESETS[0];
+                      setFormType('income');
+                      setFormCategory(isEn ? first.labelEn : first.labelKm);
+                      if (!titleEditedManuallyRef.current || !formTitle.trim()) {
+                        titleEditedManuallyRef.current = false;
+                        setFormTitle(isEn ? first.defaultTitleEn : first.defaultTitleKm);
+                      }
+                    }}
+                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 ${
+                      formType === 'income' ? 'bg-[#0D4A3E] text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <ArrowUpRight className="w-4 h-4 shrink-0" />
+                    <span>{isEn ? 'Income (+)' : 'ចំណូល (+)'}</span>
+                  </button>
+                </div>
 
-            {/* Core Inputs */}
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              <div>
-                <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                  {isEn ? 'Category *' : 'ប្រភេទ / ក្រុម *'}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formCategory}
-                  onChange={(e) => setFormCategory(e.target.value)}
-                  placeholder={isEn ? 'e.g. Milk & Coffee Beans' : 'ឧ. គ្រឿងផ្សំ / ទឹកកក'}
-                  className="w-full min-h-[40px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
-                />
-              </div>
+                {/* Hero Amount Box with Currency Toggle & Quick Chips */}
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-700">
+                      {isEn ? 'Amount *' : 'ចំនួនទឹកប្រាក់ *'}
+                    </label>
+                    <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setFormCurrency('USD')}
+                        className={`min-h-[34px] px-3 py-1 rounded-lg whitespace-nowrap transition-colors ${
+                          formCurrency === 'USD' ? 'bg-white text-[#0D4A3E] shadow-xs' : 'text-slate-600'
+                        }`}
+                      >
+                        $ USD
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormCurrency('KHR')}
+                        className={`min-h-[34px] px-3 py-1 rounded-lg whitespace-nowrap transition-colors ${
+                          formCurrency === 'KHR' ? 'bg-white text-[#0D4A3E] shadow-xs' : 'text-slate-600'
+                        }`}
+                      >
+                        ៛ KHR
+                      </button>
+                    </div>
+                  </div>
 
-              <div>
-                <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                  {isEn ? 'Description *' : 'បរិយាយ / មុខទំនិញ *'}
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formTitle}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    titleEditedManuallyRef.current = val.trim().length > 0;
-                    setFormTitle(val);
-                  }}
-                  placeholder={isEn ? 'e.g. Fresh milk 1 case' : 'ឧ. ទិញទឹកដោះគោ ១ កេស'}
-                  className="w-full min-h-[40px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
-                />
-              </div>
+                  <div className="relative flex items-center">
+                    <span className="absolute left-3.5 text-base font-extrabold text-slate-400 pointer-events-none">
+                      {formCurrency === 'USD' ? '$' : '៛'}
+                    </span>
+                    <input
+                      ref={amountInputRef}
+                      type="number"
+                      inputMode="decimal"
+                      step={formCurrency === 'KHR' ? '100' : '0.01'}
+                      min={formCurrency === 'KHR' ? '100' : '0.01'}
+                      required
+                      value={formAmountRaw}
+                      onChange={(e) => setFormAmountRaw(e.target.value)}
+                      placeholder={formCurrency === 'KHR' ? '20000' : '12.50'}
+                      className="w-full min-h-[50px] bg-white border border-slate-200 focus:border-[#0D4A3E] rounded-xl pl-9 pr-3 py-2.5 text-lg sm:text-base font-mono-num tabular-nums font-extrabold outline-none"
+                    />
+                  </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-bold text-slate-600">
-                    {isEn ? 'Amount *' : 'ចំនួនទឹកប្រាក់ *'}
-                  </label>
-                  <div className="inline-flex rounded-md bg-slate-100 p-0.5 text-[10px] font-bold">
-                    <button
-                      type="button"
-                      onClick={() => setFormCurrency('USD')}
-                      className={`px-2 py-0.5 rounded whitespace-nowrap ${
-                        formCurrency === 'USD' ? 'bg-white text-[#0D4A3E]' : 'text-slate-500'
-                      }`}
-                    >
-                      $ USD
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFormCurrency('KHR')}
-                      className={`px-2 py-0.5 rounded whitespace-nowrap ${
-                        formCurrency === 'KHR' ? 'bg-white text-[#0D4A3E]' : 'text-slate-500'
-                      }`}
-                    >
-                      ៛ KHR
-                    </button>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar py-0.5">
+                      {(formCurrency === 'USD' ? USD_QUICK_AMOUNTS : KHR_QUICK_AMOUNTS).map((presetAmt) => (
+                        <button
+                          key={presetAmt}
+                          type="button"
+                          onClick={() => setFormAmountRaw(String(presetAmt))}
+                          className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-mono-num tabular-nums font-bold border whitespace-nowrap shrink-0 transition-colors ${
+                            formAmountRaw === String(presetAmt)
+                              ? 'bg-[#0D4A3E] border-[#0D4A3E] text-white'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {formCurrency === 'USD' ? `$${presetAmt}` : `${presetAmt.toLocaleString()}៛`}
+                        </button>
+                      ))}
+                    </div>
+                    {convertedPreviewUsd !== null && (
+                      <span className="text-xs text-[#0D4A3E] font-bold font-mono-num tabular-nums whitespace-nowrap shrink-0">
+                        ≈ ${convertedPreviewUsd.toFixed(2)}
+                      </span>
+                    )}
+                    {convertedPreviewKhr !== null && (
+                      <span className="text-xs text-slate-600 font-bold font-mono-num tabular-nums whitespace-nowrap shrink-0">
+                        ≈ {convertedPreviewKhr.toLocaleString()} ៛
+                      </span>
+                    )}
                   </div>
                 </div>
-                <input
-                  ref={amountInputRef}
-                  type="number"
-                  step={formCurrency === 'KHR' ? '100' : '0.01'}
-                  min={formCurrency === 'KHR' ? '100' : '0.01'}
-                  required
-                  value={formAmountRaw}
-                  onChange={(e) => setFormAmountRaw(e.target.value)}
-                  placeholder={formCurrency === 'KHR' ? '20000' : '12.50'}
-                  className="w-full border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-sm font-mono-num tabular-nums font-bold outline-none"
-                />
-                <div className="flex flex-wrap items-center gap-1 mt-1.5">
-                  {(formCurrency === 'USD' ? USD_QUICK_AMOUNTS : KHR_QUICK_AMOUNTS).map((presetAmt) => (
-                    <button
-                      key={presetAmt}
-                      type="button"
-                      onClick={() => setFormAmountRaw(String(presetAmt))}
-                      className="px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-mono-num tabular-nums font-semibold whitespace-nowrap shrink-0"
-                    >
-                      {formCurrency === 'USD' ? `$${presetAmt}` : `${presetAmt.toLocaleString()}៛`}
-                    </button>
-                  ))}
-                  {convertedPreviewUsd !== null && (
-                    <span className="text-[10px] text-[#0D4A3E] font-mono-num tabular-nums ml-auto">
-                      ≈ ${convertedPreviewUsd.toFixed(2)}
-                    </span>
-                  )}
-                  {convertedPreviewKhr !== null && (
-                    <span className="text-[10px] text-slate-500 font-mono-num tabular-nums ml-auto">
-                      ≈ {convertedPreviewKhr.toLocaleString()} ៛
-                    </span>
-                  )}
+
+                {/* 1-Tap Quick Category Presets */}
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold text-slate-700">
+                    {isEn ? 'Quick Category (1-Tap)' : 'ជ្រើសរើសប្រភេទរហ័ស (ចុច ១ ដង)'}
+                  </p>
+                  <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar sm:flex-wrap pb-0.5">
+                    {activePresets.map((p) => {
+                      const lbl = isEn ? p.labelEn : p.labelKm;
+                      const isActive = formCategory === lbl;
+                      return (
+                        <button
+                          key={p.labelEn}
+                          type="button"
+                          onClick={() => {
+                            setFormCategory(lbl);
+                            const wasAutoOrEmpty =
+                              !titleEditedManuallyRef.current ||
+                              !formTitle.trim() ||
+                              EXPENSE_PRESETS.some(
+                                (x) => x.defaultTitleKm === formTitle || x.defaultTitleEn === formTitle
+                              ) ||
+                              INCOME_PRESETS.some(
+                                (x) => x.defaultTitleKm === formTitle || x.defaultTitleEn === formTitle
+                              );
+                            if (wasAutoOrEmpty) {
+                              titleEditedManuallyRef.current = false;
+                              setFormTitle(isEn ? p.defaultTitleEn : p.defaultTitleKm);
+                            }
+                            amountInputRef.current?.focus();
+                          }}
+                          className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                            isActive
+                              ? formType === 'expense'
+                                ? 'bg-rose-600 border-rose-600 text-white'
+                                : 'bg-[#0D4A3E] border-[#0D4A3E] text-white'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Category & Description */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                      {isEn ? 'Category *' : 'ប្រភេទ / ក្រុម *'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formCategory}
+                      onChange={(e) => setFormCategory(e.target.value)}
+                      placeholder={isEn ? 'e.g. Milk & Coffee Beans' : 'ឧ. គ្រឿងផ្សំ / ទឹកកក'}
+                      className="w-full min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                      {isEn ? 'Description *' : 'បរិយាយ / មុខទំនិញ *'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={formTitle}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        titleEditedManuallyRef.current = val.trim().length > 0;
+                        setFormTitle(val);
+                      }}
+                      placeholder={isEn ? 'e.g. Fresh milk 1 case' : 'ឧ. ទិញទឹកដោះគោ ១ កេស'}
+                      className="w-full min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
+                    />
+                  </div>
+                </div>
+
+                {/* Date & Payment Method */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                      {isEn ? 'Date' : 'កាលបរិច្ឆេទ'}
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFormDate(todayStr)}
+                        className={`min-h-[44px] px-2 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap ${
+                          formDate === todayStr
+                            ? 'bg-[#E8F2EF] border-[#0D4A3E]/40 text-[#0D4A3E]'
+                            : 'bg-white border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {isEn ? 'Today' : 'ថ្ងៃនេះ'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFormDate(yesterdayStr)}
+                        className={`min-h-[44px] px-2 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap ${
+                          formDate === yesterdayStr
+                            ? 'bg-[#E8F2EF] border-[#0D4A3E]/40 text-[#0D4A3E]'
+                            : 'bg-white border-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {isEn ? 'Yesterday' : 'ម្សិលមិញ'}
+                      </button>
+                      <input
+                        type="date"
+                        required
+                        value={formDate}
+                        onChange={(e) => setFormDate(e.target.value)}
+                        className="w-full min-w-0 min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-2 py-1.5 text-xs font-mono-num outline-none bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1">
+                      {isEn ? 'Payment Method' : 'វិធីទូទាត់'}
+                    </label>
+                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                      {(
+                        [
+                          ['Cash', isEn ? 'Cash' : 'សាច់ប្រាក់'],
+                          ['KHQR / ABA', 'KHQR'],
+                          ['Bank Transfer', isEn ? 'Bank' : 'ធនាគារ'],
+                        ] as const
+                      ).map(([val, lbl]) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setFormPayment(val)}
+                          className={`min-h-[36px] py-1.5 px-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                            formPayment === val ? 'bg-white text-[#0D4A3E] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Optional Note */}
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    {isEn ? 'Note (Optional)' : 'ចំណាំបន្ថែម (បើមាន)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={formNote}
+                    onChange={(e) => setFormNote(e.target.value)}
+                    placeholder={isEn ? 'Supplier, receipt #...' : 'ឈ្មោះអ្នកផ្គត់ផ្គង់ ឬលេខវិក្កយបត្រ...'}
+                    className="w-full min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
+                  />
                 </div>
               </div>
-            </div>
 
-            {/* Payment Method, Note, Actions */}
-            <div className="grid lg:grid-cols-12 gap-3 items-end">
-              <div className="lg:col-span-4">
-                <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                  {isEn ? 'Payment Method' : 'វិធីទូទាត់'}
-                </label>
-                <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
-                  {(
-                    [
-                      ['Cash', isEn ? 'Cash' : 'សាច់ប្រាក់'],
-                      ['KHQR / ABA', 'KHQR'],
-                      ['Bank Transfer', isEn ? 'Bank' : 'ធនាគារ'],
-                    ] as const
-                  ).map(([val, lbl]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setFormPayment(val)}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
-                        formPayment === val ? 'bg-white text-[#0D4A3E]' : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="lg:col-span-4">
-                <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                  {isEn ? 'Note (Optional)' : 'ចំណាំបន្ថែម (បើមាន)'}
-                </label>
-                <input
-                  type="text"
-                  value={formNote}
-                  onChange={(e) => setFormNote(e.target.value)}
-                  placeholder={isEn ? 'Supplier, receipt #...' : 'ឈ្មោះអ្នកផ្គត់ផ្គង់ ឬលេខវិក្កយបត្រ...'}
-                  className="w-full border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
-                />
-              </div>
-
-              <div className="lg:col-span-4 flex flex-wrap sm:flex-nowrap gap-2">
+              {/* Sticky Modal Footer Actions */}
+              <div className="px-4 sm:px-5 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => {
                     setShowForm(false);
                     setEditingId(null);
                   }}
-                  className="bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 px-3 rounded-xl text-xs font-bold whitespace-nowrap shrink-0"
+                  className="min-h-[48px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0"
                 >
                   {isEn ? 'Cancel' : 'បោះបង់'}
                 </button>
@@ -1496,7 +1595,7 @@ export function AdminFinanceTab({
                     onClick={() => {
                       keepFormOpenAfterSaveRef.current = true;
                     }}
-                    className="flex-1 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white py-2.5 px-3 rounded-xl text-xs font-bold whitespace-nowrap shrink-0"
+                    className="min-h-[48px] flex-1 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white px-3 rounded-xl text-xs font-bold whitespace-nowrap"
                   >
                     {isEn ? 'Save & Next' : 'រក្សាទុក & បន្ត'}
                   </button>
@@ -1507,9 +1606,9 @@ export function AdminFinanceTab({
                   onClick={() => {
                     keepFormOpenAfterSaveRef.current = false;
                   }}
-                  className="flex-1 bg-[#0D4A3E] hover:bg-[#09352C] disabled:opacity-60 text-white py-2.5 px-4 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[48px] flex-1 bg-[#0D4A3E] hover:bg-[#09352C] disabled:opacity-60 text-white px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
-                  {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  {saving && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
                   <span>
                     {editingId
                       ? isEn
@@ -1521,15 +1620,15 @@ export function AdminFinanceTab({
                   </span>
                 </button>
               </div>
-            </div>
-          </form>
+            </form>
+          </div>
         </div>
       )}
 
       {/* Period Selector & Order Revenue Scope Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-3.5 space-y-2.5 sm:space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto hide-scrollbar sm:flex-wrap">
             {(
               [
                 ['today', isEn ? 'Today' : 'ថ្ងៃនេះ'],
@@ -1544,9 +1643,9 @@ export function AdminFinanceTab({
                 key={key}
                 type="button"
                 onClick={() => setPeriod(key)}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
                   period === key
-                    ? 'bg-white text-[#0D4A3E]'
+                    ? 'bg-white text-[#0D4A3E] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -1555,31 +1654,31 @@ export function AdminFinanceTab({
             ))}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <label className="inline-flex items-center gap-1.5 cursor-pointer bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 select-none">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
+            <label className="min-h-[42px] inline-flex items-center justify-center sm:justify-start gap-2 cursor-pointer bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 select-none">
               <input
                 type="checkbox"
                 checked={includeOrders}
                 onChange={(e) => setIncludeOrders(e.target.checked)}
-                className="accent-[#0D4A3E]"
+                className="accent-[#0D4A3E] w-4 h-4 shrink-0"
               />
-              <span className="font-semibold text-slate-700 whitespace-nowrap">
+              <span className="font-semibold text-slate-700 truncate">
                 {isEn
-                  ? `Include Order Sales (${periodOrders.length + periodArchivedOrderEntries.length})`
-                  : `បូកការលក់ពី Orders (${periodOrders.length + periodArchivedOrderEntries.length})`}
+                  ? `Orders (${periodOrders.length + periodArchivedOrderEntries.length})`
+                  : `បូក Orders (${periodOrders.length + periodArchivedOrderEntries.length})`}
               </span>
             </label>
 
             {includeOrders && (
-              <label className="inline-flex items-center gap-1.5 cursor-pointer bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 select-none">
+              <label className="min-h-[42px] inline-flex items-center justify-center sm:justify-start gap-2 cursor-pointer bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 select-none">
                 <input
                   type="checkbox"
                   checked={verifiedOrdersOnly}
                   onChange={(e) => setVerifiedOrdersOnly(e.target.checked)}
-                  className="accent-[#0D4A3E]"
+                  className="accent-[#0D4A3E] w-4 h-4 shrink-0"
                 />
-                <span className="font-semibold text-slate-700 whitespace-nowrap">
-                  {isEn ? 'Paid Orders Only' : 'តែវិក្កយបត្រទូទាត់រួច'}
+                <span className="font-semibold text-slate-700 truncate">
+                  {isEn ? 'Paid Only' : 'តែទូទាត់រួច'}
                 </span>
               </label>
             )}
@@ -1587,59 +1686,66 @@ export function AdminFinanceTab({
         </div>
 
         {period === 'custom' && (
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
-            <Calendar className="w-4 h-4 text-slate-500 shrink-0" />
-            <span className="font-semibold text-slate-600">{isEn ? 'From:' : 'ចាប់ពីថ្ងៃ៖'}</span>
-            <input
-              type="date"
-              value={customFrom}
-              onChange={(e) => setCustomFrom(e.target.value)}
-              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono-num outline-none"
-            />
-            <span className="font-semibold text-slate-600">{isEn ? 'To:' : 'ដល់ថ្ងៃ៖'}</span>
-            <input
-              type="date"
-              value={customTo}
-              onChange={(e) => setCustomTo(e.target.value)}
-              className="border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-mono-num outline-none"
-            />
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2.5 pt-2.5 border-t border-slate-100 text-xs">
+            <div className="min-w-0">
+              <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                {isEn ? 'From Date' : 'ចាប់ពីថ្ងៃ'}
+              </label>
+              <input
+                type="date"
+                value={customFrom}
+                onChange={(e) => setCustomFrom(e.target.value)}
+                className="w-full min-w-0 min-h-[42px] border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-mono-num outline-none bg-white"
+              />
+            </div>
+            <div className="min-w-0">
+              <label className="text-[11px] font-semibold text-slate-500 block mb-1">
+                {isEn ? 'To Date' : 'ដល់ថ្ងៃ'}
+              </label>
+              <input
+                type="date"
+                value={customTo}
+                onChange={(e) => setCustomTo(e.target.value)}
+                className="w-full min-w-0 min-h-[42px] border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-mono-num outline-none bg-white"
+              />
+            </div>
           </div>
         )}
       </div>
 
       {/* 4-Card Financial KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>{isEn ? 'Total Income' : 'ចំណូលសរុប'}</span>
-            <TrendingUp className="w-4 h-4 text-emerald-700" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500 gap-1">
+            <span className="font-semibold truncate">{isEn ? 'Total Income' : 'ចំណូលសរុប'}</span>
+            <TrendingUp className="w-4 h-4 text-emerald-700 shrink-0" />
           </div>
-          <p className="text-xl sm:text-2xl font-bold font-mono-num tabular-nums text-emerald-700 mt-1">
+          <p className="text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums text-emerald-700 mt-1">
             +${financialSummary.totalIncome.toFixed(2)}
           </p>
-          <p className="text-[11px] text-slate-500 font-mono-num tabular-nums mt-1 truncate">
+          <p className="text-[11px] text-slate-500 font-mono-num tabular-nums mt-1 leading-snug">
             {isEn
               ? `Orders $${financialSummary.orderIncome.toFixed(2)} · Book $${financialSummary.manualIncome.toFixed(2)}`
               : `Orders $${financialSummary.orderIncome.toFixed(2)} · ផ្សេង $${financialSummary.manualIncome.toFixed(2)}`}
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>{isEn ? 'Total Expenses' : 'ចំណាយសរុប'}</span>
-            <TrendingDown className="w-4 h-4 text-rose-600" />
+        <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
+          <div className="flex items-center justify-between text-xs text-slate-500 gap-1">
+            <span className="font-semibold truncate">{isEn ? 'Total Expenses' : 'ចំណាយសរុប'}</span>
+            <TrendingDown className="w-4 h-4 text-rose-600 shrink-0" />
           </div>
-          <p className="text-xl sm:text-2xl font-bold font-mono-num tabular-nums text-rose-600 mt-1">
+          <p className="text-xl sm:text-2xl font-extrabold font-mono-num tabular-nums text-rose-600 mt-1">
             -${financialSummary.totalExpense.toFixed(2)}
           </p>
-          <p className="text-[11px] text-slate-500 font-mono-num tabular-nums mt-1">
+          <p className="text-[11px] text-slate-500 font-mono-num tabular-nums mt-1 leading-snug">
             {financialSummary.expenseCount} {isEn ? 'entries' : 'លើក'} ·{' '}
             {Math.round(financialSummary.totalExpense * khrRate).toLocaleString()} ៛
           </p>
         </div>
 
         <div
-          className={`border rounded-2xl p-4 ${
+          className={`col-span-2 lg:col-span-1 border rounded-2xl p-3.5 sm:p-4 ${
             financialSummary.netProfit >= 0
               ? 'bg-emerald-50/70 border-emerald-200'
               : 'bg-rose-50/70 border-rose-200'
@@ -1661,41 +1767,51 @@ export function AdminFinanceTab({
                   : 'ខាត'}
             </span>
           </div>
-          <p
-            className={`text-xl sm:text-2xl font-bold font-mono-num tabular-nums mt-1 ${
-              financialSummary.netProfit >= 0 ? 'text-emerald-800' : 'text-rose-700'
-            }`}
-          >
-            {financialSummary.netProfit >= 0 ? '+' : '-'}${Math.abs(financialSummary.netProfit).toFixed(2)}
-          </p>
-          <p className="text-[11px] text-slate-600 font-mono-num tabular-nums mt-1">
-            {isEn ? 'Margin' : 'អត្រាចំណេញ'}: {financialSummary.marginPercent.toFixed(1)}% ·{' '}
-            {Math.round(financialSummary.netProfit * khrRate).toLocaleString()} ៛
-          </p>
+          <div className="flex items-baseline justify-between lg:block gap-2 mt-1">
+            <p
+              className={`text-2xl font-extrabold font-mono-num tabular-nums ${
+                financialSummary.netProfit >= 0 ? 'text-emerald-800' : 'text-rose-700'
+              }`}
+            >
+              {financialSummary.netProfit >= 0 ? '+' : '-'}${Math.abs(financialSummary.netProfit).toFixed(2)}
+            </p>
+            <p className="text-[11px] text-slate-600 font-mono-num tabular-nums lg:mt-1 text-right lg:text-left">
+              {isEn ? 'Margin' : 'អត្រា'} {financialSummary.marginPercent.toFixed(1)}% ·{' '}
+              {Math.round(financialSummary.netProfit * khrRate).toLocaleString()} ៛
+            </p>
+          </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+        <div className="col-span-2 lg:col-span-1 bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>{isEn ? 'Wallet Balance' : 'សមតុល្យតាមកាបូប'}</span>
-            <Wallet className="w-4 h-4 text-slate-600" />
+            <span className="font-semibold">{isEn ? 'Wallet Balance' : 'សមតុល្យតាមកាបូប'}</span>
+            <Wallet className="w-4 h-4 text-slate-600 shrink-0" />
           </div>
-          <div className="mt-1.5 space-y-1 text-xs font-mono-num tabular-nums">
-            <div className="flex items-center justify-between">
-              <span className="text-slate-600 font-sans">{isEn ? 'Cash' : 'សាច់ប្រាក់'}</span>
-              <span className={`font-bold ${financialSummary.cashNet >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
+          <div
+            className={`mt-2 grid ${
+              financialSummary.bankNet !== 0 ? 'grid-cols-3' : 'grid-cols-2'
+            } lg:grid-cols-1 gap-2 lg:gap-1 text-xs font-mono-num tabular-nums`}
+          >
+            <div className="bg-slate-50 lg:bg-transparent rounded-xl p-2 lg:p-0 flex flex-col lg:flex-row lg:items-center lg:justify-between">
+              <span className="text-[11px] lg:text-xs text-slate-500 lg:text-slate-600 font-sans">
+                {isEn ? 'Cash' : 'សាច់ប្រាក់'}
+              </span>
+              <span className={`font-bold mt-0.5 lg:mt-0 ${financialSummary.cashNet >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
                 ${financialSummary.cashNet.toFixed(2)}
               </span>
             </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate-600 font-sans">KHQR / ABA</span>
-              <span className={`font-bold ${financialSummary.khqrNet >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
+            <div className="bg-slate-50 lg:bg-transparent rounded-xl p-2 lg:p-0 flex flex-col lg:flex-row lg:items-center lg:justify-between">
+              <span className="text-[11px] lg:text-xs text-slate-500 lg:text-slate-600 font-sans">KHQR / ABA</span>
+              <span className={`font-bold mt-0.5 lg:mt-0 ${financialSummary.khqrNet >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
                 ${financialSummary.khqrNet.toFixed(2)}
               </span>
             </div>
             {financialSummary.bankNet !== 0 && (
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600 font-sans">{isEn ? 'Bank' : 'ធនាគារ'}</span>
-                <span className={`font-bold ${financialSummary.bankNet >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
+              <div className="bg-slate-50 lg:bg-transparent rounded-xl p-2 lg:p-0 flex flex-col lg:flex-row lg:items-center lg:justify-between">
+                <span className="text-[11px] lg:text-xs text-slate-500 lg:text-slate-600 font-sans">
+                  {isEn ? 'Bank' : 'ធនាគារ'}
+                </span>
+                <span className={`font-bold mt-0.5 lg:mt-0 ${financialSummary.bankNet >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
                   ${financialSummary.bankNet.toFixed(2)}
                 </span>
               </div>
@@ -1710,18 +1826,22 @@ export function AdminFinanceTab({
           <button
             type="button"
             onClick={() => setShowAnalytics((v) => !v)}
-            className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-bold text-slate-700 hover:bg-slate-50"
+            className="w-full min-h-[46px] px-3.5 sm:px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-slate-700 hover:bg-slate-50 text-left"
           >
-            <span>
+            <span className="truncate">
               {isEn
                 ? `Summary Breakdown · ${dateRange.label}`
                 : `សង្ខេបតាមប្រភេទ និងសមាមាត្រ · ${dateRange.label}`}
             </span>
-            {showAnalytics ? <ChevronUp className="w-4 h-4 text-slate-500" /> : <ChevronDown className="w-4 h-4 text-slate-500" />}
+            {showAnalytics ? (
+              <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
+            )}
           </button>
 
           {showAnalytics && (
-            <div className="p-4 pt-2 border-t border-slate-100 grid lg:grid-cols-2 gap-5">
+            <div className="p-3.5 sm:p-4 pt-2.5 border-t border-slate-100 grid lg:grid-cols-2 gap-4 sm:gap-5">
               {/* Left: Cashflow Ratio */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between text-xs">
@@ -1739,20 +1859,20 @@ export function AdminFinanceTab({
                   />
                 </div>
                 <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
-                  <div>
-                    <p className="text-slate-500">{isEn ? 'Order Sales' : 'លក់ Orders'}</p>
+                  <div className="min-w-0">
+                    <p className="text-slate-500 truncate">{isEn ? 'Order Sales' : 'លក់ Orders'}</p>
                     <p className="font-bold font-mono-num tabular-nums text-[#0D4A3E]">
                       ${financialSummary.orderIncome.toFixed(2)}
                     </p>
                   </div>
-                  <div>
-                    <p className="text-slate-500">{isEn ? 'Book Income' : 'ចំណូលបន្ថែម'}</p>
+                  <div className="min-w-0">
+                    <p className="text-slate-500 truncate">{isEn ? 'Book Income' : 'ចំណូលបន្ថែម'}</p>
                     <p className="font-bold font-mono-num tabular-nums text-emerald-700">
                       ${financialSummary.manualIncome.toFixed(2)}
                     </p>
                   </div>
-                  <div>
-                    <p className="text-slate-500">{isEn ? 'Expenses' : 'ចំណាយសរុប'}</p>
+                  <div className="min-w-0">
+                    <p className="text-slate-500 truncate">{isEn ? 'Expenses' : 'ចំណាយសរុប'}</p>
                     <p className="font-bold font-mono-num tabular-nums text-rose-600">
                       ${financialSummary.totalExpense.toFixed(2)}
                     </p>
@@ -1763,12 +1883,12 @@ export function AdminFinanceTab({
               {/* Right: Clickable Category Breakdown (Expense / Income Switch) */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex p-0.5 bg-slate-100 rounded-lg text-[11px] font-bold">
+                  <div className="inline-flex p-1 bg-slate-100 rounded-xl text-[11px] font-bold">
                     <button
                       type="button"
                       onClick={() => setBreakdownTab('expense')}
-                      className={`px-2.5 py-1 rounded-md whitespace-nowrap shrink-0 ${
-                        breakdownTab === 'expense' ? 'bg-white text-rose-700' : 'text-slate-600'
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0 ${
+                        breakdownTab === 'expense' ? 'bg-white text-rose-700 shadow-xs' : 'text-slate-600'
                       }`}
                     >
                       {isEn ? 'Top Expenses' : 'ក្រុមចំណាយ'} ({financialSummary.expenseCategories.length})
@@ -1776,8 +1896,8 @@ export function AdminFinanceTab({
                     <button
                       type="button"
                       onClick={() => setBreakdownTab('income')}
-                      className={`px-2.5 py-1 rounded-md whitespace-nowrap shrink-0 ${
-                        breakdownTab === 'income' ? 'bg-white text-[#0D4A3E]' : 'text-slate-600'
+                      className={`min-h-[34px] px-2.5 py-1 rounded-lg whitespace-nowrap shrink-0 ${
+                        breakdownTab === 'income' ? 'bg-white text-[#0D4A3E] shadow-xs' : 'text-slate-600'
                       }`}
                     >
                       {isEn ? 'Income Sources' : 'ប្រភពចំណូល'} ({financialSummary.incomeCategories.length})
@@ -1787,9 +1907,9 @@ export function AdminFinanceTab({
                     <button
                       type="button"
                       onClick={() => setCategoryFilter('all')}
-                      className="text-[11px] font-semibold text-[#0D4A3E] hover:underline whitespace-nowrap shrink-0"
+                      className="min-h-[34px] px-2 text-[11px] font-semibold text-[#0D4A3E] hover:underline whitespace-nowrap shrink-0"
                     >
-                      {isEn ? 'Clear filter' : 'បង្ហាញទាំងអស់'}
+                      {isEn ? 'Clear' : 'ទាំងអស់'}
                     </button>
                   )}
                 </div>
@@ -1805,7 +1925,7 @@ export function AdminFinanceTab({
                         : 'មិនទាន់មានចំណូលក្នុងរយៈពេលនេះទេ។'}
                   </p>
                 ) : (
-                  <div className="space-y-2">
+                  <div className="space-y-1.5">
                     {activeCategoryBreakdown.slice(0, 4).map((cat) => {
                       const pct =
                         activeCategoryTotal > 0 ? Math.round((cat.total / activeCategoryTotal) * 100) : 0;
@@ -1815,7 +1935,7 @@ export function AdminFinanceTab({
                           key={cat.category}
                           type="button"
                           onClick={() => setCategoryFilter(isSelected ? 'all' : cat.category)}
-                          className={`w-full text-left space-y-1 text-xs rounded-lg p-1 -m-1 transition-colors ${
+                          className={`w-full min-h-[42px] text-left space-y-1 text-xs rounded-xl px-2.5 py-1.5 transition-colors ${
                             isSelected ? 'bg-slate-100' : 'hover:bg-slate-50'
                           }`}
                         >
@@ -1853,22 +1973,32 @@ export function AdminFinanceTab({
       {/* Organized Ledger Book (Filters + Date-Grouped or Flat View) */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         {/* Search & Filter Toolbar */}
-        <div className="p-3.5 border-b border-slate-200 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="p-3 sm:p-3.5 border-b border-slate-200 space-y-2.5">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={isEn ? 'Search description, category, note...' : 'ស្វែងរកតាមបរិយាយ ក្រុម ឬចំណាំ...'}
-                className="w-full border border-slate-200 focus:border-[#0D4A3E] rounded-xl pl-9 pr-3 py-2 text-xs outline-none"
+                className="w-full min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl pl-9 pr-9 py-2 text-xs outline-none"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label={isEn ? 'Clear search' : 'សម្អាត'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
               {/* Type Filter */}
-              <div className="inline-flex p-1 bg-slate-100 rounded-xl gap-0.5">
+              <div className="grid grid-cols-3 sm:inline-flex p-1 bg-slate-100 rounded-xl gap-0.5">
                 {(
                   [
                     ['all', isEn ? 'All' : 'ទាំងអស់'],
@@ -1880,8 +2010,8 @@ export function AdminFinanceTab({
                     key={tKey}
                     type="button"
                     onClick={() => setTypeFilter(tKey)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
-                      typeFilter === tKey ? 'bg-white text-[#0D4A3E]' : 'text-slate-600 hover:text-slate-900'
+                    className={`min-h-[38px] px-2.5 py-1 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                      typeFilter === tKey ? 'bg-white text-[#0D4A3E] shadow-xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     {tLabel}
@@ -1890,7 +2020,7 @@ export function AdminFinanceTab({
               </div>
 
               {/* Source Filter */}
-              <div className="inline-flex p-1 bg-slate-100 rounded-xl gap-0.5">
+              <div className="grid grid-cols-3 sm:inline-flex p-1 bg-slate-100 rounded-xl gap-0.5">
                 {(
                   [
                     ['all', isEn ? 'All Sources' : 'គ្រប់ប្រភព'],
@@ -1902,8 +2032,8 @@ export function AdminFinanceTab({
                     key={sKey}
                     type="button"
                     onClick={() => setSourceFilter(sKey)}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 ${
-                      sourceFilter === sKey ? 'bg-white text-[#0D4A3E]' : 'text-slate-600 hover:text-slate-900'
+                    className={`min-h-[38px] px-2.5 py-1 rounded-lg text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                      sourceFilter === sKey ? 'bg-white text-[#0D4A3E] shadow-xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     {sLabel}
@@ -1911,46 +2041,48 @@ export function AdminFinanceTab({
                 ))}
               </div>
 
-              {/* Category Dropdown */}
-              <div className="relative flex items-center">
-                <Filter className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
-                <select
-                  value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="border border-slate-200 rounded-xl pl-7 pr-3 py-2 text-xs font-semibold text-slate-700 bg-white outline-none max-w-[190px]"
-                >
-                  <option value="all">{isEn ? 'All Categories' : 'គ្រប់ប្រភេទទាំងអស់'}</option>
-                  {availableCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              <div className="grid grid-cols-2 sm:flex items-center gap-2">
+                {/* Category Dropdown */}
+                <div className="relative flex items-center min-w-0">
+                  <Filter className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 pointer-events-none" />
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="w-full sm:w-auto sm:max-w-[190px] min-h-[42px] border border-slate-200 rounded-xl pl-8 pr-2.5 py-2 text-xs font-semibold text-slate-700 bg-white outline-none truncate"
+                  >
+                    <option value="all">{isEn ? 'All Categories' : 'គ្រប់ប្រភេទ'}</option>
+                    {availableCategories.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              {/* Group by Date Toggle */}
-              <button
-                type="button"
-                onClick={() => setGroupByDate((v) => !v)}
-                className={`px-3 py-2 rounded-xl text-[11px] font-bold border transition-colors whitespace-nowrap shrink-0 ${
-                  groupByDate
-                    ? 'bg-[#E8F2EF] border-[#0D4A3E]/30 text-[#0D4A3E]'
-                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {groupByDate
-                  ? isEn
-                    ? 'Grouped by Day'
-                    : 'បែងចែកតាមថ្ងៃ'
-                  : isEn
-                    ? 'Flat List'
-                    : 'តារាងរួម'}
-              </button>
+                {/* Group by Date Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setGroupByDate((v) => !v)}
+                  className={`min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold border transition-colors whitespace-nowrap shrink-0 ${
+                    groupByDate
+                      ? 'bg-[#E8F2EF] border-[#0D4A3E]/30 text-[#0D4A3E]'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {groupByDate
+                    ? isEn
+                      ? 'Grouped by Day'
+                      : 'បែងចែកតាមថ្ងៃ'
+                    : isEn
+                      ? 'Flat List'
+                      : 'តារាងរួម'}
+                </button>
+              </div>
             </div>
           </div>
 
           {hasActiveLedgerFilters && (
-            <div className="flex items-center justify-between text-[11px] text-slate-600 pt-1">
+            <div className="flex items-center justify-between text-xs text-slate-600 pt-1">
               <span className="font-mono-num tabular-nums">
                 {isEn ? `Showing ${filteredRows.length} entries` : `កំពុងបង្ហាញ ${filteredRows.length} ប្រតិបត្តិការ`}
               </span>
@@ -1969,7 +2101,7 @@ export function AdminFinanceTab({
         {loading && entries.length === 0 ? (
           <div className="p-4 space-y-2.5">
             {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="h-10 rounded-xl bg-slate-100 animate-pulse" />
+              <div key={n} className="h-12 rounded-xl bg-slate-100 animate-pulse" />
             ))}
           </div>
         ) : filteredRows.length === 0 ? (
@@ -2003,7 +2135,7 @@ export function AdminFinanceTab({
                 <button
                   type="button"
                   onClick={resetLedgerFilters}
-                  className="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[44px] bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   <span>{isEn ? 'Reset Filters' : 'បង្ហាញទិន្នន័យទាំងអស់'}</span>
                 </button>
@@ -2012,7 +2144,7 @@ export function AdminFinanceTab({
                   <button
                     type="button"
                     onClick={() => openNewForm('expense')}
-                    className="bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[44px] bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{isEn ? 'Log First Expense' : 'កត់ត្រាចំណាយដំបូង'}</span>
@@ -2020,7 +2152,7 @@ export function AdminFinanceTab({
                   <button
                     type="button"
                     onClick={() => openNewForm('income')}
-                    className="bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                    className="min-h-[44px] bg-[#0D4A3E] hover:bg-[#09352C] text-white text-xs font-bold px-4 py-2 rounded-xl inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>{isEn ? 'Log Income' : 'កត់ត្រាចំណូល'}</span>
@@ -2099,18 +2231,21 @@ export function AdminFinanceTab({
             </div>
 
             {/* Mobile Grouped / Flat List */}
-            <div className="md:hidden divide-y divide-slate-100">
+            <div className="md:hidden divide-y divide-slate-200">
               {groupByDate
                 ? groupedByDate.map((grp) => (
                     <div key={grp.date} className="divide-y divide-slate-100">
-                      <div className="px-3.5 py-2 bg-slate-50 flex items-center justify-between gap-2 text-[11px]">
+                      <div className="px-3.5 py-2.5 bg-slate-50 flex flex-wrap items-center justify-between gap-1.5 text-xs">
                         <span className="font-bold text-slate-800 font-mono-num tabular-nums">
                           {formatDateGroupLabel(grp.date, todayStr, yesterdayStr, isEn)}
+                          <span className="text-slate-400 font-normal ml-1.5">
+                            ({grp.rows.length})
+                          </span>
                         </span>
-                        <span className="font-mono-num tabular-nums whitespace-nowrap">
-                          <span className="text-emerald-700 font-semibold">+${grp.income.toFixed(2)}</span>
-                          <span className="text-slate-300 mx-1">/</span>
-                          <span className="text-rose-600 font-semibold">-${grp.expense.toFixed(2)}</span>
+                        <span className="font-mono-num tabular-nums whitespace-nowrap text-[11px]">
+                          <span className="text-emerald-700 font-bold">+${grp.income.toFixed(2)}</span>
+                          <span className="text-slate-300 mx-1.5">·</span>
+                          <span className="text-rose-600 font-bold">-${grp.expense.toFixed(2)}</span>
                         </span>
                       </div>
                       {grp.rows.map((row) => renderMobileCard(row))}
@@ -2119,19 +2254,28 @@ export function AdminFinanceTab({
                 : filteredRows.map((row) => renderMobileCard(row))}
 
               {/* Mobile Filtered Totals Footer */}
-              <div className="p-3.5 bg-slate-50 flex items-center justify-between text-xs font-bold font-mono-num tabular-nums">
-                <span className="font-sans text-slate-700">
-                  {isEn ? `Total (${filteredRows.length})` : `សរុប (${filteredRows.length})`}
-                </span>
-                <span>
-                  <span className="text-emerald-700">+${filteredTotals.inc.toFixed(2)}</span>
-                  <span className="text-slate-300 mx-1.5">·</span>
-                  <span className="text-rose-600">-${filteredTotals.exp.toFixed(2)}</span>
-                  <span className="text-slate-300 mx-1.5">·</span>
-                  <span className={filteredTotals.net >= 0 ? 'text-emerald-800' : 'text-rose-700'}>
+              <div className="p-3.5 bg-slate-50 space-y-1.5 text-xs font-bold">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-700">
+                    {isEn ? `Total (${filteredRows.length})` : `សរុប (${filteredRows.length} មុខ)`}
+                  </span>
+                  <span
+                    className={`font-mono-num tabular-nums ${
+                      filteredTotals.net >= 0 ? 'text-emerald-800' : 'text-rose-700'
+                    }`}
+                  >
+                    {isEn ? 'Net ' : 'សុទ្ធ '}
                     {filteredTotals.net >= 0 ? '+' : '-'}${Math.abs(filteredTotals.net).toFixed(2)}
                   </span>
-                </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] font-mono-num tabular-nums pt-1 border-t border-slate-200/80">
+                  <span className="text-emerald-700">
+                    {isEn ? 'In:' : 'ចំណូល៖'} +${filteredTotals.inc.toFixed(2)}
+                  </span>
+                  <span className="text-rose-600">
+                    {isEn ? 'Out:' : 'ចំណាយ៖'} -${filteredTotals.exp.toFixed(2)}
+                  </span>
+                </div>
               </div>
             </div>
           </>

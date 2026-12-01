@@ -267,8 +267,6 @@ export default function App() {
     return { order: null, tgUrl: '' };
   });
 
-  const [lastOrderCountState] = useState(0);
-  void lastOrderCountState;
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [liveConfirmAlert, setLiveConfirmAlert] = useState<{
     orderId: string;
@@ -464,8 +462,12 @@ export default function App() {
     safeSessionDel('cafe_admin_token');
     setViewMode('customer');
     setIsPinOpen(true);
-    showToast('សម័យប្រើប្រាស់ម្ចាស់ហាងផុតកំណត់ សូមបញ្ចូល PIN ម្តងទៀត');
-  }, [showToast]);
+    showToast(
+      isEn
+        ? 'Owner session expired — please enter your PIN again.'
+        : 'សម័យប្រើប្រាស់ម្ចាស់ហាងផុតកំណត់ សូមបញ្ចូល PIN ម្តងទៀត'
+    );
+  }, [isEn, showToast]);
 
   const syncShopEverywhere = useCallback(
     async (
@@ -578,7 +580,11 @@ export default function App() {
           phone?: string;
         };
         if (!res.ok || data.ok === false) {
-          serverError = data.error || 'ការបញ្ជាក់ការកម្ម៉ង់ត្រូវបានបដិសេធដោយ Server';
+          serverError =
+            data.error ||
+            (isEn
+              ? 'Order confirmation was declined by the server.'
+              : 'ការបញ្ជាក់ការកម្ម៉ង់ត្រូវបានបដិសេធដោយ Server');
           return {
             ok: false,
             error: serverError,
@@ -591,7 +597,9 @@ export default function App() {
         if (order.payment === 'KHQR / ABA') {
           return {
             ok: false,
-            error: 'មិនអាចភ្ជាប់ទៅ Server ដើម្បីផ្ទៀងផ្ទាត់ KHQR បានទេ សូមសាកល្បងម្តងទៀត!',
+            error: isEn
+              ? 'Could not reach server to verify KHQR payment. Please try again!'
+              : 'មិនអាចភ្ជាប់ទៅ Server ដើម្បីផ្ទៀងផ្ទាត់ KHQR បានទេ សូមសាកល្បងម្តងទៀត!',
           };
         }
       }
@@ -615,7 +623,7 @@ export default function App() {
       }
       return { ok: true, order: savedOrder };
     },
-    [shopSettings.firebaseUrl, authToken, adminToken]
+    [shopSettings.firebaseUrl, authToken, adminToken, isEn]
   );
 
   const applyFetchedOrders = useCallback(
@@ -1243,6 +1251,34 @@ export default function App() {
     );
   };
 
+  const findMenuItemByCartName = useCallback(
+    (name: string): MenuItem | undefined => {
+      const key = name.trim().toLowerCase();
+      if (!key) return undefined;
+      return menuItems.find(
+        (m) => m.name.trim().toLowerCase() === key || (m.nameEn && m.nameEn.trim().toLowerCase() === key)
+      );
+    },
+    [menuItems]
+  );
+
+  const getCartTotalForMenuItem = useCallback(
+    (cartList: CartItem[], item?: MenuItem, fallbackName?: string): number => {
+      const targets = new Set<string>();
+      if (item) {
+        if (item.name) targets.add(item.name.trim().toLowerCase());
+        if (item.nameEn) targets.add(item.nameEn.trim().toLowerCase());
+      } else if (fallbackName) {
+        targets.add(fallbackName.trim().toLowerCase());
+      }
+      return cartList.reduce(
+        (sum, c) => (targets.has(c.name.trim().toLowerCase()) ? sum + Math.max(0, Number(c.qty) || 0) : sum),
+        0
+      );
+    },
+    []
+  );
+
   const handleAddToCart = (payload: {
     name: string;
     img: string;
@@ -1250,6 +1286,27 @@ export default function App() {
     unitPrice: number;
     options: string;
   }) => {
+    const matched = findMenuItemByCartName(payload.name);
+    if (matched && !isItemInStock(matched)) {
+      showToast(isEn ? 'Sorry, this item is currently sold out.' : 'សូមអភ័យទោស! មុខទំនិញនេះអស់ស្តុកហើយ។');
+      return;
+    }
+    const maxStock =
+      matched && typeof matched.stockQty === 'number' && Number.isFinite(matched.stockQty)
+        ? Math.max(0, Math.round(matched.stockQty))
+        : null;
+    const currentTotal = getCartTotalForMenuItem(cart, matched, payload.name);
+    const remaining = maxStock !== null ? Math.max(0, maxStock - currentTotal) : 99;
+    if (maxStock !== null && remaining <= 0) {
+      showToast(
+        isEn
+          ? `Only ${maxStock} left in stock for ${payload.name}.`
+          : `ស្តុក ${payload.name} នៅសល់តែ ${maxStock} ប៉ុណ្ណោះ!`
+      );
+      return;
+    }
+    const addQty = Math.min(remaining, Math.max(1, Math.round(payload.qty) || 1));
+
     setCart((prev) => {
       const existingIdx = prev.findIndex(
         (c) =>
@@ -1261,27 +1318,65 @@ export default function App() {
         const next = [...prev];
         next[existingIdx] = {
           ...next[existingIdx],
-          qty: Math.min(99, next[existingIdx].qty + payload.qty),
+          qty: Math.min(99, next[existingIdx].qty + addQty),
         };
         return next;
       }
-      return [...prev, { cartId: Date.now() + Math.random(), ...payload }];
+      return [...prev, { cartId: Date.now() + Math.random(), ...payload, qty: addQty }];
     });
-    showToast(isEn ? 'Added to cart!' : 'បានដាក់ចូលកន្ត្រកហើយ!');
+    if (maxStock !== null && addQty < payload.qty) {
+      showToast(
+        isEn
+          ? `Added ${addQty} (stock limit reached: ${maxStock}).`
+          : `បានបន្ថែម ${addQty} (ពេញចំនួនស្តុក ${maxStock} ហើយ)!`
+      );
+    } else {
+      showToast(isEn ? 'Added to cart!' : 'បានដាក់ចូលកន្ត្រកហើយ!');
+    }
   };
 
   const handleChangeCartQty = (idx: number, delta: number) => {
+    const targetLine = cart[idx];
+    if (!targetLine) return;
+    if (delta > 0) {
+      const matched = findMenuItemByCartName(targetLine.name);
+      if (matched && typeof matched.stockQty === 'number' && Number.isFinite(matched.stockQty)) {
+        const maxStock = Math.max(0, Math.round(matched.stockQty));
+        const currentTotal = getCartTotalForMenuItem(cart, matched, targetLine.name);
+        if (currentTotal + delta > maxStock) {
+          showToast(
+            isEn
+              ? `Only ${maxStock} available in stock.`
+              : `ស្តុកទំនិញនេះមានត្រឹម ${maxStock} ប៉ុណ្ណោះ!`
+          );
+          return;
+        }
+      }
+    }
     setCart((prev) => {
       if (!prev[idx]) return prev;
       const next = [...prev];
-      next[idx] = { ...next[idx], qty: next[idx].qty + delta };
-      if (next[idx].qty <= 0) next.splice(idx, 1);
+      const nextQty = Math.min(99, next[idx].qty + delta);
+      if (nextQty <= 0) next.splice(idx, 1);
+      else next[idx] = { ...next[idx], qty: nextQty };
       return next;
     });
   };
 
   const handleAdjustMenuItemQty = (item: MenuItem, delta: number) => {
     const candidates = [item.name, item.nameEn].filter((x): x is string => Boolean(x));
+    if (delta > 0 && typeof item.stockQty === 'number' && Number.isFinite(item.stockQty)) {
+      const maxStock = Math.max(0, Math.round(item.stockQty));
+      const currentTotal = getCartTotalForMenuItem(cart, item);
+      if (currentTotal + delta > maxStock) {
+        showToast(
+          isEn
+            ? `Only ${maxStock} left in stock for ${getMenuName(item, lang)}.`
+            : `ស្តុក ${getMenuName(item, lang)} នៅសល់តែ ${maxStock} ប៉ុណ្ណោះ!`
+        );
+        return;
+      }
+    }
     setCart((prev) => {
       let targetIdx = -1;
       for (let i = prev.length - 1; i >= 0; i--) {
@@ -1305,18 +1400,79 @@ export default function App() {
   const handleReorder = (pastOrder: Order) => {
     if (!pastOrder.items || !pastOrder.items.length) return;
     const baseTime = Date.now();
-    const reorderedItems: CartItem[] = pastOrder.items.map((item, idx) => ({
-      cartId: baseTime + idx + Math.random(),
-      name: item.name,
-      img: item.img,
-      qty: Math.max(1, Number(item.qty) || 1),
-      unitPrice: Number(item.unitPrice) || 0,
-      options: item.options || 'ធម្មតា',
-    }));
-    setCart((prev) => [...prev, ...reorderedItems]);
+    const skippedNames: string[] = [];
+    const nextCart = [...cart];
+    let addedCount = 0;
+
+    pastOrder.items.forEach((item, idx) => {
+      const matched = findMenuItemByCartName(item.name);
+      if (matched && !isItemInStock(matched)) {
+        skippedNames.push(item.name);
+        return;
+      }
+      const desiredQty = Math.max(1, Math.round(Number(item.qty) || 1));
+      let addQty = desiredQty;
+      if (matched && typeof matched.stockQty === 'number' && Number.isFinite(matched.stockQty)) {
+        const maxStock = Math.max(0, Math.round(matched.stockQty));
+        const inCartNow = getCartTotalForMenuItem(nextCart, matched, item.name);
+        const avail = Math.max(0, maxStock - inCartNow);
+        if (avail <= 0) {
+          skippedNames.push(item.name);
+          return;
+        }
+        addQty = Math.min(desiredQty, avail);
+      }
+      const opts = item.options || (isEn ? 'Regular' : 'ធម្មតា');
+      const unitPrice = Number(item.unitPrice) || (matched ? getDiscountedPrice(matched) : 0);
+      const existingIdx = nextCart.findIndex(
+        (c) =>
+          c.name === item.name &&
+          c.options === opts &&
+          Math.abs(Number(c.unitPrice) - unitPrice) < 0.005
+      );
+      if (existingIdx >= 0) {
+        nextCart[existingIdx] = {
+          ...nextCart[existingIdx],
+          qty: Math.min(99, nextCart[existingIdx].qty + addQty),
+        };
+      } else {
+        nextCart.push({
+          cartId: baseTime + idx + Math.random(),
+          name: item.name,
+          img: item.img,
+          qty: addQty,
+          unitPrice,
+          options: opts,
+        });
+      }
+      addedCount += addQty;
+    });
+
+    if (addedCount === 0) {
+      showToast(
+        isEn
+          ? 'Sorry, items from that order are currently sold out.'
+          : 'សូមអភ័យទោស! មុខទំនិញក្នុងវិក្កយបត្រនេះអស់ស្តុកអស់ហើយ។'
+      );
+      return;
+    }
+
+    setCart(nextCart);
     setIsAuthOpen(false);
     setIsCartOpen(true);
-    showToast(`✓ បានដាក់ទំនិញពី ${pastOrder.id} ចូលកន្ត្រកហើយ!`);
+    if (skippedNames.length > 0) {
+      showToast(
+        isEn
+          ? `Added available items from ${pastOrder.id} (${skippedNames.length} sold-out skipped).`
+          : `បានដាក់ទំនិញដែលនៅសល់ពី ${pastOrder.id} ចូលកន្ត្រក (រំលង ${skippedNames.length} មុខអស់ស្តុក)!`
+      );
+    } else {
+      showToast(
+        isEn
+          ? `✓ Added items from ${pastOrder.id} to your cart!`
+          : `✓ បានដាក់ទំនិញពី ${pastOrder.id} ចូលកន្ត្រកហើយ!`
+      );
+    }
   };
 
   const handleSubmitOrder = async (payload: {
@@ -1390,7 +1546,10 @@ export default function App() {
 
     const syncRes = await syncOrderEverywhere(orderForServer);
     if (!syncRes.ok) {
-      showToast(syncRes.error || 'ការបញ្ជាក់ការកម្ម៉ង់មិនជោគជ័យទេ');
+      showToast(
+        syncRes.error ||
+          (isEn ? 'Order confirmation failed. Please try again.' : 'ការបញ្ជាក់ការកម្ម៉ង់មិនជោគជ័យទេ')
+      );
       if (syncRes.requiresPhoneAuth) {
         if (syncRes.phone) setAuthPrefillPhone(syncRes.phone);
         setIsAuthOpen(true);
@@ -1453,11 +1612,11 @@ export default function App() {
 
     safeSessionSet('cafe_last_receipt_id_v15', cleanOrder.id);
     setReceiptState({ order: cleanOrder, tgUrl });
-    if (payload.sendTg && tgUrl) {
+    if (payload.sendTg) {
       showToast(
         isEn
-          ? 'Receipt ready — tap "Send Receipt to Shop Telegram" below.'
-          : 'វិក្កយបត្ររួចរាល់ — ចុចប៊ូតុងផ្ញើទៅ Telegram ហាងខាងក្រោម!'
+          ? '✓ Order sent! You can track status on your receipt.'
+          : '✓ បានផ្ញើការកម្ម៉ង់ជោគជ័យ!'
       );
     }
     return true;
@@ -1513,8 +1672,8 @@ export default function App() {
     await syncOrderEverywhere(updated, { asAdmin: true });
     showToast(
       isEn
-        ? `🔊 Sent unpaid voice & Telegram alert for ${order.id}!`
-        : `🔊 បានហៅសំលេង & ផ្ញើសារដាស់តឿនភ្ញៀវ (${order.id}) ភ្លេចគិតលុយ!`
+        ? `🔔 Sent payment reminder alert for ${order.id}!`
+        : `🔔 បានផ្ញើសាររំលឹក & ដាស់តឿនភ្ញៀវ (${order.id}) ភ្លេចគិតលុយ!`
     );
   };
 
@@ -2201,10 +2360,14 @@ export default function App() {
                       'Content-Type': 'application/json',
                       Authorization: `Bearer ${adminToken}`,
                     },
-                    body: JSON.stringify({ keepIncome: true }),
+                    body: JSON.stringify({ keepIncome: true, localDate: toLocalYmd() }),
                   },
                   10000
                 ).catch(() => null);
+                if (res && res.status === 401) {
+                  handleRequireAdminReauth();
+                  return;
+                }
                 const data = (res && res.ok ? await res.json().catch(() => null) : null) as {
                   ok?: boolean;
                   entries?: FinanceEntry[];
@@ -3909,7 +4072,9 @@ export default function App() {
         lang={lang}
         item={customizingItem}
         toppings={toppings}
+        existingCartQty={customizingItem ? getCartTotalForMenuItem(cart, customizingItem) : 0}
         onClose={() => setCustomizingItem(null)}
+        onToast={showToast}
         onAddToCart={handleAddToCart}
       />
 

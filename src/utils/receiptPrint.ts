@@ -49,6 +49,14 @@ function buildReceiptPrintHtml(order: Order, shopSettings: ShopSettings, lang: A
           : ''
       }
       ${
+        Number(order.loyaltyDisc || 0) > 0
+          ? `<div style="display: flex; justify-content: space-between; margin-bottom: 3px; color: #b45309;">
+              <span>${isEn ? `Loyalty (${order.loyaltyPointsUsed || 0} ★)` : `ប្តូរពិន្ទុ (${order.loyaltyPointsUsed || 0} ★)`}</span>
+              <span>-$${Number(order.loyaltyDisc).toFixed(2)}</span>
+            </div>`
+          : ''
+      }
+      ${
         order.type === 'delivery'
           ? `<div style="display: flex; justify-content: space-between; margin-bottom: 3px;">
               <span>${isEn ? 'Delivery' : 'ថ្លៃដឹក'}</span>
@@ -62,7 +70,7 @@ function buildReceiptPrintHtml(order: Order, shopSettings: ShopSettings, lang: A
       </div>
       <div style="text-align: right; font-size: 10px; color: #475569; margin-top: 2px;">~ ${khrTotal.toLocaleString('en-US')} KHR</div>
       <div style="text-align: center; border: 1.5px solid #0f172a; padding: 5px; margin-top: 10px; font-weight: 800;">
-        ${order.paymentVerified ? `✓ PAID (${escapeHtml(order.payment)})` : `UNPAID · ${escapeHtml(order.payment)}`}
+        ${order.paymentVerified ? `✓ PAID (${escapeHtml(order.payment)})${order.paymentRef ? ` · ${escapeHtml(order.paymentRef)}` : ''}` : `UNPAID · ${escapeHtml(order.payment)}`}
       </div>
       <p style="text-align: center; font-size: 10px; margin-top: 8px; color: #475569;">${isEn ? 'Thank you!' : 'សូមអរគុណ!'}</p>
     </div>
@@ -106,7 +114,7 @@ export function renderReceiptToDataUrl(
 
   // Pre-measure height cleanly
   const probe = document.createElement('canvas').getContext('2d');
-  let estHeight = 320;
+  let estHeight = 350;
   if (probe) {
     probe.font = 'bold 20px "Kantumruy Pro", "Plus Jakarta Sans", sans-serif';
     for (const item of items) {
@@ -114,18 +122,22 @@ export function renderReceiptToDataUrl(
       estHeight += titleLines.length * 26;
       if (item.options) {
         probe.font = '15px "Kantumruy Pro", "Plus Jakarta Sans", sans-serif';
-        const optLines = wrapTextLines(probe, item.options, contentW - 110);
-        estHeight += optLines.length * 21;
+        const optLines = wrapTextLines(probe, item.options, contentW - 100);
+        estHeight += Math.min(2, optLines.length) * 21;
         probe.font = 'bold 20px "Kantumruy Pro", "Plus Jakarta Sans", sans-serif';
       }
-      estHeight += 14;
+      estHeight += 12;
     }
-    if (order.type === 'delivery' && cust.addressName) estHeight += 42;
-    if (cust.addressNote) estHeight += 36;
+    if (order.type === 'delivery' && cust.addressName) estHeight += 44;
+    if (cust.addressNote) estHeight += 30;
+    if (Number(order.promoDisc || 0) > 0) estHeight += 28;
+    if (Number(order.loyaltyDisc || 0) > 0) estHeight += 28;
+    if (order.type === 'delivery') estHeight += 28;
+    if (order.paymentVerified && order.paymentRef) estHeight += 22;
   } else {
-    estHeight += items.length * 64;
+    estHeight += items.length * 68;
   }
-  const H = Math.max(520, estHeight + 170);
+  const H = Math.max(540, estHeight + 190);
 
   const c = document.createElement('canvas');
   c.width = W;
@@ -267,6 +279,15 @@ export function renderReceiptToDataUrl(
   if (Number(order.promoDisc || 0) > 0) {
     drawTotalRow('Promo', `-$${Number(order.promoDisc).toFixed(2)}`, '#DC2626');
   }
+  if (Number(order.loyaltyDisc || 0) > 0) {
+    drawTotalRow(
+      isEn
+        ? `Loyalty (${order.loyaltyPointsUsed || 0} ★)`
+        : `ប្តូរពិន្ទុ (${order.loyaltyPointsUsed || 0} ★)`,
+      `-$${Number(order.loyaltyDisc).toFixed(2)}`,
+      '#B45309'
+    );
+  }
   if (order.type === 'delivery') {
     drawTotalRow(isEn ? 'Delivery Fee' : 'ថ្លៃដឹកជញ្ជូន', `$${Number(order.fee || 0).toFixed(2)}`);
   }
@@ -299,7 +320,15 @@ export function renderReceiptToDataUrl(
     W / 2,
     y + 30
   );
-  y += 74;
+  y += 66;
+
+  if (order.paymentVerified && order.paymentRef) {
+    ctx.fillStyle = '#64748B';
+    ctx.font = '13px "JetBrains Mono", monospace';
+    ctx.fillText(`Ref: ${String(order.paymentRef).slice(0, 32)}`, W / 2, y);
+    y += 22;
+  }
+  y += 8;
 
   ctx.fillStyle = '#64748B';
   ctx.font = '15px "Kantumruy Pro", "Plus Jakarta Sans", sans-serif';

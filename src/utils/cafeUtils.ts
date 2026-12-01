@@ -1,5 +1,5 @@
 import type React from 'react';
-import type { CategoryPreset, MenuItem, Order, ShopSettings, Topping } from '../types';
+import type { AppLang, CategoryPreset, MenuItem, Order, ShopSettings, Topping } from '../types';
 
 import heroBannerImg from '../assets/images/cafe_hero_banner_1794711441891.jpg';
 import logoEmblemImg from '../assets/images/cafe_logo_emblem_1794711441103.jpg';
@@ -642,10 +642,12 @@ export function compressImageFile(
   maxDim: number,
   onSuccess: (dataUrl: string) => void,
   onError: (msg: string) => void,
-  quality = 0.82
+  quality = 0.82,
+  lang: AppLang = 'km'
 ): void {
+  const isEn = lang === 'en';
   if (file.size > 15 * 1024 * 1024) {
-    onError('រូបភាពធំពេក (>15MB)! សូមជ្រើសរើសរូបតូចជាងនេះ');
+    onError(isEn ? 'Image is too large (>15MB). Please pick a smaller image.' : 'រូបភាពធំពេក (>15MB)! សូមជ្រើសរើសរូបតូចជាងនេះ');
     return;
   }
 
@@ -656,7 +658,7 @@ export function compressImageFile(
     if (settled) return;
     settled = true;
     cleanup();
-    onError('ការបង្រួមរូបភាពចំណាយពេលយូរពេក!');
+    onError(isEn ? 'Image compression timed out.' : 'ការបង្រួមរូបភាពចំណាយពេលយូរពេក!');
   }, 10000);
 
   const cleanup = () => {
@@ -674,7 +676,7 @@ export function compressImageFile(
     if (settled) return;
     settled = true;
     cleanup();
-    onError('ប្រភេទរូបភាពនេះមិនគាំទ្រទេ!');
+    onError(isEn ? 'Unsupported image format.' : 'ប្រភេទរូបភាពនេះមិនគាំទ្រទេ!');
   };
 
   img.onload = () => {
@@ -685,7 +687,7 @@ export function compressImageFile(
       let h = img.naturalHeight || img.height;
       if (!w || !h) {
         cleanup();
-        onError('មិនអាចអានទំហំរូបភាពបានទេ!');
+        onError(isEn ? 'Could not read image dimensions.' : 'មិនអាចអានទំហំរូបភាពបានទេ!');
         return;
       }
       if (w > maxDim || h > maxDim) {
@@ -709,7 +711,7 @@ export function compressImageFile(
       onSuccess(dataUrl);
     } catch {
       cleanup();
-      onError('មិនអាចបង្រួមរូបភាពបានទេ!');
+      onError(isEn ? 'Could not compress image.' : 'មិនអាចបង្រួមរូបភាពបានទេ!');
     }
   };
 
@@ -747,28 +749,3 @@ export function extractCoordsFromMapText(raw: string): { lat: number; lng: numbe
   return null;
 }
 
-export function playDingSound(): void {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const o = ctx.createOscillator();
-    const g = ctx.createGain();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(880, ctx.currentTime);
-    o.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.15);
-    g.gain.setValueAtTime(0.2, ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-    o.connect(g);
-    g.connect(ctx.destination);
-    o.start();
-    o.stop(ctx.currentTime + 0.45);
-    o.onended = () => {
-      ctx.close().catch(() => {});
-    };
-  } catch {
-    // ignore audio block
-  }
-}

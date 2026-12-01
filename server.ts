@@ -329,19 +329,58 @@ function getEffectiveBakongProxyUrl(): string {
   return (db.secrets.bakongProxyUrl || process.env.BAKONG_PROXY_URL || '').trim();
 }
 
+function isSafePublicUrl(rawUrl: string, allowHttp = false): boolean {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return false;
+  try {
+    const u = new URL(trimmed);
+    if (u.username || u.password) return false;
+    if (u.protocol !== 'https:' && !(allowHttp && u.protocol === 'http:')) return false;
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === '::1' ||
+      host === '::' ||
+      host.startsWith('fe80:') ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('::ffff:')
+    ) {
+      return false;
+    }
+    const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (
+        a === 0 ||
+        a === 10 ||
+        a === 127 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        (a === 100 && b >= 64 && b <= 127)
+      ) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function resolveBakongCheckUrl(overrideUrl?: string): string {
   const raw = String(overrideUrl ?? getEffectiveBakongProxyUrl()).trim().replace(/\/+$/, '');
-  if (!raw) return 'https://api-bakong.nbc.gov.kh/v1/check_transaction_by_md5';
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-      return 'https://api-bakong.nbc.gov.kh/v1/check_transaction_by_md5';
-    }
-    const clean = u.toString().replace(/\/+$/, '');
-    return clean.endsWith('/check_transaction_by_md5') ? clean : `${clean}/v1/check_transaction_by_md5`;
-  } catch {
+  if (!raw || !isSafePublicUrl(raw)) {
     return 'https://api-bakong.nbc.gov.kh/v1/check_transaction_by_md5';
   }
+  const clean = new URL(raw).toString().replace(/\/+$/, '');
+  return clean.endsWith('/check_transaction_by_md5') ? clean : `${clean}/v1/check_transaction_by_md5`;
 }
 
 function getEffectiveBotUsername(): string {
@@ -2591,6 +2630,9 @@ app.post('/api/auth/phone/send-otp', async (req, res) => {
 
   // 3. Official Custom SMS Webhook (PlasGate / MekongSMS / Local Gateway)
   const wh = getEffectiveSmsWebhook();
+  if (!isSafePublicUrl(wh.url)) {
+    return res.status(400).json({ ok: false, error: 'SMS Gateway URL ត្រូវតែជាតំណ HTTPS សាធារណៈត្រឹមត្រូវ!' });
+  }
   try {
     const whRes = await fetchWithTimeout(
       wh.url,
@@ -3669,17 +3711,25 @@ app.get('/api/admin/config', (req, res) => {
 app.put('/api/admin/config', (req, res) => {
   if (!requireAdmin(req, res)) return;
   const incoming = (req.body?.secrets || {}) as Partial<AdminSecrets>;
+  const nextBakongProxyUrl = String(incoming.bakongProxyUrl ?? db.secrets.bakongProxyUrl ?? '').trim();
+  const nextSmsWebhookUrl = String(incoming.smsWebhookUrl ?? db.secrets.smsWebhookUrl).trim();
+  if (nextBakongProxyUrl && !isSafePublicUrl(nextBakongProxyUrl)) {
+    return res.status(400).json({ ok: false, error: 'Bakong Proxy URL ត្រូវតែជាតំណ HTTPS សាធារណៈត្រឹមត្រូវ' });
+  }
+  if (nextSmsWebhookUrl && !isSafePublicUrl(nextSmsWebhookUrl)) {
+    return res.status(400).json({ ok: false, error: 'SMS Webhook URL ត្រូវតែជាតំណ HTTPS សាធារណៈត្រឹមត្រូវ' });
+  }
   db.secrets = {
     adminPin: String(incoming.adminPin ?? db.secrets.adminPin).trim() || '1234',
     botToken: String(incoming.botToken ?? db.secrets.botToken).trim(),
     chatId: String(incoming.chatId ?? db.secrets.chatId).trim(),
     bakongToken: String(incoming.bakongToken ?? db.secrets.bakongToken).replace(/\s+/g, ''),
-    bakongProxyUrl: String(incoming.bakongProxyUrl ?? db.secrets.bakongProxyUrl ?? '').trim(),
+    bakongProxyUrl: nextBakongProxyUrl,
     telegramGatewayToken: String(incoming.telegramGatewayToken ?? db.secrets.telegramGatewayToken).trim(),
     twilioAccountSid: String(incoming.twilioAccountSid ?? db.secrets.twilioAccountSid).trim(),
     twilioAuthToken: String(incoming.twilioAuthToken ?? db.secrets.twilioAuthToken).trim(),
     twilioFromNumber: String(incoming.twilioFromNumber ?? db.secrets.twilioFromNumber).trim(),
-    smsWebhookUrl: String(incoming.smsWebhookUrl ?? db.secrets.smsWebhookUrl).trim(),
+    smsWebhookUrl: nextSmsWebhookUrl,
     smsWebhookApiKey: String(incoming.smsWebhookApiKey ?? db.secrets.smsWebhookApiKey).trim(),
   };
   flushDb();
@@ -3835,10 +3885,12 @@ app.post('/api/admin/bakong/test', async (req, res) => {
     });
   }
 
+  const overrideProxyRaw = typeof req.body?.bakongProxyUrl === 'string' ? req.body.bakongProxyUrl.trim() : '';
+  if (overrideProxyRaw && !isSafePublicUrl(overrideProxyRaw)) {
+    return res.status(400).json({ ok: false, error: 'Bakong Proxy URL ត្រូវតែជាតំណ HTTPS សាធារណៈត្រឹមត្រូវ' });
+  }
   try {
-    const checkEndpoint = resolveBakongCheckUrl(
-      typeof req.body?.bakongProxyUrl === 'string' ? req.body.bakongProxyUrl : undefined
-    );
+    const checkEndpoint = resolveBakongCheckUrl(overrideProxyRaw || undefined);
     const bRes = await fetchWithTimeout(
       checkEndpoint,
       {
@@ -3992,20 +4044,22 @@ app.post('/api/orders', async (req, res) => {
     return res.status(400).json({ ok: false, error: 'Invalid order payload' });
   }
   const existingOrder = serverOrders.get(String(rawOrder.id));
-  const order: Record<string, unknown> = existingOrder
-    ? { ...existingOrder, ...rawOrder }
-    : { ...rawOrder };
   const isNew = !existingOrder;
   const authMemberSession = getAuthenticatedMember(req);
   const callerIsAdmin = verifySessionToken(extractBearer(req))?.role === 'admin';
+  const order: Record<string, unknown> = existingOrder
+    ? callerIsAdmin
+      ? { ...existingOrder, ...rawOrder }
+      : { ...existingOrder }
+    : { ...rawOrder };
 
   if (isNew) {
-    if (!callerIsAdmin && db.shopSettings && typeof db.shopSettings === 'object') {
-      const s = db.shopSettings as Record<string, unknown>;
-      if (s.isOpen === false) {
+    const shopCfg = (db.shopSettings && typeof db.shopSettings === 'object' ? db.shopSettings : {}) as Record<string, unknown>;
+    if (!callerIsAdmin && Object.keys(shopCfg).length > 0) {
+      if (shopCfg.isOpen === false) {
         return res.status(400).json({ ok: false, error: 'សូមអភ័យទោស! ហាងកំពុងបិទបណ្តោះអាសន្ន។' });
       }
-      if (s.autoScheduleEnabled) {
+      if (shopCfg.autoScheduleEnabled) {
         let weekday = 0;
         let minutes = 0;
         try {
@@ -4026,9 +4080,9 @@ app.post('/api/orders', async (req, res) => {
           weekday = d.getUTCDay();
           minutes = d.getUTCHours() * 60 + d.getUTCMinutes();
         }
-        const closedDays = Array.isArray(s.closedDays) ? s.closedDays.map(Number) : [];
-        const openTime = typeof s.openTime === 'string' && /^\d{2}:\d{2}$/.test(s.openTime) ? s.openTime : '07:00';
-        const closeTime = typeof s.closeTime === 'string' && /^\d{2}:\d{2}$/.test(s.closeTime) ? s.closeTime : '20:30';
+        const closedDays = Array.isArray(shopCfg.closedDays) ? shopCfg.closedDays.map(Number) : [];
+        const openTime = typeof shopCfg.openTime === 'string' && /^\d{2}:\d{2}$/.test(shopCfg.openTime) ? shopCfg.openTime : '07:00';
+        const closeTime = typeof shopCfg.closeTime === 'string' && /^\d{2}:\d{2}$/.test(shopCfg.closeTime) ? shopCfg.closeTime : '20:30';
         if (closedDays.includes(weekday)) {
           return res.status(400).json({ ok: false, error: 'សូមអភ័យទោស! ថ្ងៃនេះជាថ្ងៃឈប់សម្រាកប្រចាំសប្តាហ៍របស់ហាង។' });
         }
@@ -4050,6 +4104,80 @@ app.post('/api/orders', async (req, res) => {
         }
       }
     }
+
+    // Validate items, stock, and pricing on new orders
+    const rawItems = Array.isArray(rawOrder.items) ? (rawOrder.items as Array<Record<string, unknown>>) : [];
+    if (rawItems.length === 0 || rawItems.length > 50) {
+      return res.status(400).json({ ok: false, error: 'សូមជ្រើសរើសមុខទំនិញយ៉ាងតិច ១ មុខ!' });
+    }
+    const menuByName = new Map<string, Record<string, unknown>>();
+    if (Array.isArray(db.menuItems)) {
+      for (const m of db.menuItems as Array<Record<string, unknown>>) {
+        const km = String(m.name || '').trim().toLowerCase();
+        const en = String(m.nameEn || '').trim().toLowerCase();
+        if (km) menuByName.set(km, m);
+        if (en) menuByName.set(en, m);
+      }
+    }
+    const requestedMenuQty = new Map<string, { item: Record<string, unknown>; qty: number }>();
+    const cleanItems: Array<Record<string, unknown>> = [];
+    let computedSubtotal = 0;
+
+    for (const rawIt of rawItems) {
+      const name = sanitizeText(rawIt.name, 120);
+      const qty = Math.round(Number(rawIt.qty));
+      const unitPrice = Number(rawIt.unitPrice);
+      if (!name || !Number.isFinite(qty) || qty < 1 || qty > 99 || !Number.isFinite(unitPrice) || unitPrice < 0 || unitPrice > 1000) {
+        return res.status(400).json({ ok: false, error: 'ទិន្នន័យទំនិញ ឬចំនួនមិនត្រឹមត្រូវទេ!' });
+      }
+      const matchedMenu = menuByName.get(name.toLowerCase());
+      if (matchedMenu && !callerIsAdmin) {
+        if (matchedMenu.available === false) {
+          return res.status(400).json({ ok: false, error: `មុខទំនិញ "${String(matchedMenu.name || name)}" អស់ស្តុកហើយ!` });
+        }
+        const mKey = String(matchedMenu.id ?? matchedMenu.name);
+        const curReq = requestedMenuQty.get(mKey) || { item: matchedMenu, qty: 0 };
+        curReq.qty += qty;
+        requestedMenuQty.set(mKey, curReq);
+
+        const baseRaw = Math.max(0, Number(matchedMenu.price || 0));
+        const discPct = Math.min(100, Math.max(0, Number(matchedMenu.discount || 0)));
+        const discountedBase = Math.round(baseRaw * (1 - discPct / 100) * 100) / 100;
+        if (unitPrice + 0.01 < discountedBase) {
+          return res.status(400).json({ ok: false, error: 'តម្លៃទំនិញមិនត្រឹមត្រូវទេ សូមផ្ទុកម៉ឺនុយឡើងវិញ!' });
+        }
+      }
+      const roundedPrice = Math.round(unitPrice * 100) / 100;
+      computedSubtotal += roundedPrice * qty;
+      cleanItems.push({
+        ...rawIt,
+        name,
+        qty,
+        unitPrice: roundedPrice,
+        options: sanitizeText(rawIt.options, 160),
+      });
+    }
+
+    if (!callerIsAdmin) {
+      for (const { item: m, qty } of requestedMenuQty.values()) {
+        if (typeof m.stockQty === 'number' && Number.isFinite(m.stockQty)) {
+          const avail = Math.max(0, Math.round(m.stockQty));
+          if (avail <= 0) {
+            return res.status(400).json({ ok: false, error: `មុខទំនិញ "${String(m.name || '')}" អស់ស្តុកហើយ!` });
+          }
+          if (qty > avail) {
+            return res.status(400).json({
+              ok: false,
+              error: `ស្តុក "${String(m.name || '')}" នៅសល់តែ ${avail} ប៉ុណ្ណោះ!`,
+            });
+          }
+        }
+      }
+    }
+
+    computedSubtotal = Math.round(computedSubtotal * 100) / 100;
+    order.items = cleanItems;
+    order.subtotal = computedSubtotal;
 
     const rawCust =
       order.customer && typeof order.customer === 'object'
@@ -4099,58 +4227,109 @@ app.post('/api/orders', async (req, res) => {
     }
     order.customer = rawCust;
 
+    // Validate promo discount against configured shop promo percentage
+    const reqPromoDisc = Math.max(0, Number(rawOrder.promoDisc || 0));
+    const configuredPromoCode = typeof shopCfg.promoCode === 'string' ? shopCfg.promoCode.trim() : '';
+    const configuredPromoPct = Math.min(90, Math.max(0, Number(shopCfg.promoPercent) || 0));
+    let actualPromoDisc = 0;
+    if (reqPromoDisc > 0 && configuredPromoCode && configuredPromoPct > 0) {
+      const maxAllowedPromo = Math.round(computedSubtotal * (configuredPromoPct / 100) * 100) / 100;
+      actualPromoDisc = Math.min(Math.round(reqPromoDisc * 100) / 100, Number((maxAllowedPromo + 0.01).toFixed(2)), computedSubtotal);
+    }
+    order.promoDisc = actualPromoDisc;
+
     // Validate & apply loyalty points redemption securely on server
     const requestedLoyaltyPts = Math.round(Number(rawOrder.loyaltyPointsUsed || 0));
+    let actualLoyaltyDisc = 0;
     if (requestedLoyaltyPts > 0) {
-      const s = (db.shopSettings || {}) as Record<string, unknown>;
-      const loyaltyEnabled = s.loyaltyEnabled !== false;
-      const reqPts = Math.min(100, Math.max(1, Math.round(Number(s.loyaltyRewardPoints) || 10)));
-      const rewardUsd = Math.min(50, Math.max(0.25, Number(s.loyaltyRewardAmountUsd) || 2.5));
+      const loyaltyEnabled = shopCfg.loyaltyEnabled !== false;
+      const reqPts = Math.min(100, Math.max(1, Math.round(Number(shopCfg.loyaltyRewardPoints) || 10)));
+      const rewardUsd = Math.min(50, Math.max(0.25, Number(shopCfg.loyaltyRewardAmountUsd) || 2.5));
       if (!loyaltyEnabled || !authMemberSession || (authMemberSession.member.points || 0) < reqPts) {
         return res.status(400).json({
           ok: false,
           error: 'ពិន្ទុសមាជិកមិនគ្រប់គ្រាន់ ឬត្រូវការចូលគណនីជាមុនសិនដើម្បីប្តូរពិន្ទុ!',
         });
       }
-      const sub = Math.max(0, Number(order.subtotal || 0));
-      const promoD = Math.max(0, Number(order.promoDisc || 0));
-      const feeN = order.type === 'delivery' ? Math.max(0, Number(order.fee || 0)) : 0;
-      const actualLoyaltyDisc = Number(Math.min(rewardUsd, Math.max(0, sub - promoD)).toFixed(2));
+      actualLoyaltyDisc = Number(Math.min(rewardUsd, Math.max(0, computedSubtotal - actualPromoDisc)).toFixed(2));
       order.loyaltyPointsUsed = reqPts;
       order.loyaltyDisc = actualLoyaltyDisc;
-      order.grandTotal = Number(Math.max(0, sub - promoD - actualLoyaltyDisc + feeN).toFixed(2));
     } else {
       delete order.loyaltyPointsUsed;
       delete order.loyaltyDisc;
     }
+
+    // Recompute delivery fee bounds & grand total on server
+    const netAfterDiscounts = Math.max(0, computedSubtotal - actualPromoDisc - actualLoyaltyDisc);
+    let finalFee = 0;
+    if (order.type === 'delivery') {
+      const freeOver = Math.max(0, Number(shopCfg.freeDeliveryOver) || 0);
+      const baseFeeCfg = Math.max(0, Number(shopCfg.baseFee) || 0);
+      const delMode = String(shopCfg.deliveryMode || 'distance');
+      const reqFee = Math.max(0, Math.round(Number(rawOrder.fee || 0) * 100) / 100);
+      if (delMode === 'free' || (freeOver > 0 && netAfterDiscounts >= freeOver)) {
+        finalFee = 0;
+      } else if (delMode === 'flat') {
+        finalFee = Number(baseFeeCfg.toFixed(2));
+      } else {
+        finalFee = Math.max(Number(baseFeeCfg.toFixed(2)), reqFee);
+      }
+    }
+    order.fee = finalFee;
+    order.grandTotal = Number(Math.max(0, netAfterDiscounts + finalFee).toFixed(2));
+    if (!callerIsAdmin) {
+      order.status = 'Pending';
+      order.paymentVerified = false;
+    }
   } else if (existingOrder && !callerIsAdmin) {
-    // Lock sensitive identity & verified payment fields on non-admin updates
+    // Customer / Driver non-admin updates can only update GPS location or delivery driver progress — never items/totals/identity
     const prevCust =
       existingOrder.customer && typeof existingOrder.customer === 'object'
-        ? (existingOrder.customer as Record<string, unknown>)
+        ? { ...(existingOrder.customer as Record<string, unknown>) }
         : {};
-    const nextCust =
-      order.customer && typeof order.customer === 'object'
-        ? { ...(order.customer as Record<string, unknown>) }
-        : { ...prevCust };
-    if (prevCust.memberId !== undefined) nextCust.memberId = prevCust.memberId;
-    else delete nextCust.memberId;
-    nextCust.memberVerified = Boolean(prevCust.memberVerified);
-    nextCust.phoneVerified = Boolean(prevCust.phoneVerified);
-    order.customer = nextCust;
+    const rawCustIn =
+      rawOrder.customer && typeof rawOrder.customer === 'object'
+        ? (rawOrder.customer as Record<string, unknown>)
+        : null;
+    if (existingOrder.type === 'delivery' && rawCustIn?.coords && typeof rawCustIn.coords === 'object') {
+      const cIn = rawCustIn.coords as Record<string, unknown>;
+      const lat = Number(cIn.lat);
+      const lng = Number(cIn.lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        prevCust.coords = { lat, lng };
+      }
+    }
+    order.customer = prevCust;
 
-    order.grandTotal = existingOrder.grandTotal;
-    order.paymentVerified = existingOrder.paymentVerified;
-    order.paymentVerifiedBy = existingOrder.paymentVerifiedBy;
-    order.paymentPaidAmount = existingOrder.paymentPaidAmount;
-    order.paymentCurrency = existingOrder.paymentCurrency;
-    order.paymentRef = existingOrder.paymentRef;
-    order.paymentBankName = existingOrder.paymentBankName;
-    order.paymentSlipHash = existingOrder.paymentSlipHash;
-    order.paymentSlipImg = existingOrder.paymentSlipImg;
-    order.paymentMd5 = existingOrder.paymentMd5;
-    order.unpaidAlertAt = existingOrder.unpaidAlertAt;
-    order.unpaidAlertCount = existingOrder.unpaidAlertCount;
+    if (existingOrder.type === 'delivery') {
+      if (rawOrder.driverCoords && typeof rawOrder.driverCoords === 'object') {
+        const dIn = rawOrder.driverCoords as Record<string, unknown>;
+        const lat = Number(dIn.lat);
+        const lng = Number(dIn.lng);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+          order.driverCoords = { lat, lng };
+        }
+      }
+      if (rawOrder.driverInfo && typeof rawOrder.driverInfo === 'object') {
+        const di = rawOrder.driverInfo as Record<string, unknown>;
+        const prevDi =
+          existingOrder.driverInfo && typeof existingOrder.driverInfo === 'object'
+            ? (existingOrder.driverInfo as Record<string, unknown>)
+            : {};
+        order.driverInfo = {
+          ...prevDi,
+          ...(typeof di.name === 'string' && di.name.trim() ? { name: sanitizeText(di.name, 60) } : {}),
+          ...(typeof di.phone === 'string' && di.phone.trim() ? { phone: sanitizeText(di.phone, 24) } : {}),
+          ...(typeof di.arrivedAt === 'number' && Number.isFinite(di.arrivedAt) ? { arrivedAt: di.arrivedAt } : {}),
+        };
+      }
+      if (
+        existingOrder.status !== 'Completed' &&
+        (rawOrder.status === 'Ready' || rawOrder.status === 'Completed')
+      ) {
+        order.status = rawOrder.status;
+      }
+    }
   }
   if (existingOrder) {
     if (!order.tgMessageId && existingOrder.tgMessageId) order.tgMessageId = existingOrder.tgMessageId;
@@ -4567,8 +4746,8 @@ app.post('/api/admin/finance', (req, res) => {
   const title = String(raw.title || '').trim().slice(0, 140);
   const category = String(raw.category || '').trim().slice(0, 80);
   const amount = Math.round(Number(raw.amount || 0) * 100) / 100;
-  const dateRaw = String(raw.date || '').trim();
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw) ? dateRaw : new Date().toISOString().slice(0, 10);
+  const dateStrRaw = String(raw.date || '').trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(dateStrRaw) ? dateStrRaw : formatCambodiaDate(Date.now());
   const paymentMethodRaw = String(raw.paymentMethod || 'Cash').trim();
   const paymentMethod: FinanceEntryRecord['paymentMethod'] =
     paymentMethodRaw === 'KHQR / ABA' || paymentMethodRaw === 'Bank Transfer' ? paymentMethodRaw : 'Cash';
@@ -4621,86 +4800,6 @@ app.delete('/api/admin/finance/:id', (req, res) => {
   return res.json({ ok: true, entries: sortFinanceEntries(db.financeEntries) });
 });
 
-app.post('/api/admin/ai/order-tts', async (req, res) => {
-  if (!requireAdmin(req, res)) return;
-  const apiKey = getEffectiveGeminiKey();
-  if (!apiKey) {
-    return res.status(503).json({
-      ok: false,
-      error: 'GEMINI_API_KEY not configured on server',
-    });
-  }
-
-  const raw = (req.body || {}) as Record<string, unknown>;
-  const text = String(raw.text || '').trim().slice(0, 320);
-  if (!text) {
-    return res.status(400).json({ ok: false, error: 'Missing announcement text' });
-  }
-
-  const allowedVoices = new Set(['Kore', 'Charon', 'Puck', 'Fenrir', 'Zephyr']);
-  const requestedVoice = String(raw.voiceName || 'Kore').trim();
-  const voiceName = allowedVoices.has(requestedVoice) ? requestedVoice : 'Kore';
-  const clarityMode = raw.clarityMode === 'normal' ? 'normal' : 'clear';
-  const speechStyle =
-    clarityMode === 'normal'
-      ? 'Clear, warm, natural-paced cafe counter announcement with crisp articulation and clean pauses between the table number and each drink item.'
-      : 'Speak slowly, very clearly, loudly, and articulately like a polite Cambodian cafe counter announcer reading an order aloud over background cafe noise, pausing distinctly between the table number and every drink name.';
-
-  const ai = new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-
-  try {
-    const response = await runWithTimeout(
-      ai.models.generateContent({
-        model: 'gemini-3.8-flash-lite-tts',
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text,
-                speechMetadata: {
-                  style: speechStyle,
-                },
-              } as unknown as { text: string },
-            ],
-          },
-        ],
-        config: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName },
-            },
-          },
-        },
-      }),
-      12000,
-      'Gemini TTS timeout'
-    );
-
-    const parts = response.candidates?.[0]?.content?.parts || [];
-    for (const part of parts) {
-      if (part.inlineData?.data) {
-        const mime = part.inlineData.mimeType || 'audio/wav';
-        return res.json({
-          ok: true,
-          audioDataUri: `data:${mime};base64,${part.inlineData.data}`,
-        });
-      }
-    }
-    return res.status(502).json({ ok: false, error: 'TTS response returned no audio' });
-  } catch (err) {
-    console.error('AI order-tts error:', sanitizeGeminiDiagnostic(err instanceof Error ? err.message : String(err)));
-    return res.status(502).json({ ok: false, error: 'Failed to synthesize voice announcement' });
-  }
-});
 
 function formatCambodiaDate(ms: number): string {
   const safeMs = Number.isFinite(ms) && ms > 0 ? ms : Date.now();

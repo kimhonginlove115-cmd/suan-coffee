@@ -136,12 +136,16 @@ export function AdminPinModal({ lang = 'km', isOpen, onClose, onSuccess }: PinMo
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      setPin('');
-      setError('');
-      setLoading(false);
-    }
-  }, [isOpen]);
+    if (!isOpen) return;
+    setPin('');
+    setError('');
+    setLoading(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -740,12 +744,16 @@ export function AdminDashboard({
   const unpaidOrders = orders.filter((o) => !o.paymentVerified);
   const unpaidOrdersCount = unpaidOrders.length;
   const unpaidAmountUsd = unpaidOrders.reduce((s, o) => s + Number(o.grandTotal || 0), 0);
-  const cashRevenue = orders
-    .filter((o) => o.payment === 'Cash')
-    .reduce((s, o) => s + Number(o.grandTotal || 0), 0);
-  const khqrRevenue = orders
-    .filter((o) => o.payment !== 'Cash')
-    .reduce((s, o) => s + Number(o.grandTotal || 0), 0);
+  const cashRevenue =
+    orders.filter((o) => o.payment === 'Cash').reduce((s, o) => s + Number(o.grandTotal || 0), 0) +
+    archivedOrderEntries
+      .filter((e) => e.paymentMethod === 'Cash')
+      .reduce((s, e) => s + Number(e.amount || 0), 0);
+  const khqrRevenue =
+    orders.filter((o) => o.payment !== 'Cash').reduce((s, o) => s + Number(o.grandTotal || 0), 0) +
+    archivedOrderEntries
+      .filter((e) => e.paymentMethod !== 'Cash')
+      .reduce((s, e) => s + Number(e.amount || 0), 0);
   const pendingCount = orders.filter((o) => o.status === 'Pending').length;
   const brewingCount = orders.filter((o) => o.status === 'Brewing').length;
   const readyCount = orders.filter((o) => o.status === 'Ready').length;
@@ -851,6 +859,17 @@ export function AdminDashboard({
     return () => window.clearTimeout(tmr);
   }, [lastDeletedMenuItem]);
 
+  useEffect(() => {
+    if (!viewingReceiptOrderId && !previewSlipUrl) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (previewSlipUrl) setPreviewSlipUrl(null);
+      else if (viewingReceiptOrderId) setViewingReceiptOrderId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewingReceiptOrderId, previewSlipUrl]);
+
   const reportOrders = useMemo(() => {
     if (reportRange === 'all') return orders;
     const now = new Date();
@@ -885,6 +904,15 @@ export function AdminDashboard({
     return {
       count: matching.length,
       revenue: matching.reduce((s, e) => s + Number(e.amount || 0), 0),
+      paidRevenue: matching.reduce((s, e) => s + (e.orderPaid ? Number(e.amount || 0) : 0), 0),
+      cashTotal: matching.reduce(
+        (s, e) => s + (e.paymentMethod === 'Cash' ? Number(e.amount || 0) : 0),
+        0
+      ),
+      khqrTotal: matching.reduce(
+        (s, e) => s + (e.paymentMethod !== 'Cash' ? Number(e.amount || 0) : 0),
+        0
+      ),
     };
   }, [archivedOrderEntries, reportRange, todayLocalYmd]);
 
@@ -918,15 +946,16 @@ export function AdminDashboard({
     }
 
     const topItems = Array.from(itemMap.values()).sort((a, b) => b.qty - a.qty || b.sales - a.sales);
-    const totalCount = reportOrders.length;
-    const avgTicket = totalCount > 0 ? revenue / totalCount : 0;
+    const totalRevenueCombined = revenue + archivedReportSummary.revenue;
+    const totalCount = reportOrders.length + archivedReportSummary.count;
+    const avgTicket = totalCount > 0 ? totalRevenueCombined / totalCount : 0;
     return {
       count: totalCount,
-      revenue: revenue + archivedReportSummary.revenue,
+      revenue: totalRevenueCombined,
       activeRevenue: revenue,
-      paidRevenue,
-      cashTotal,
-      khqrTotal,
+      paidRevenue: paidRevenue + archivedReportSummary.paidRevenue,
+      cashTotal: cashTotal + archivedReportSummary.cashTotal,
+      khqrTotal: khqrTotal + archivedReportSummary.khqrTotal,
       discountTotal,
       totalCups,
       avgTicket,
@@ -944,7 +973,7 @@ export function AdminDashboard({
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-|-$/g, '') || 'shop';
-    a.download = `${fileSlug}-${suffix}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `${fileSlug}-${suffix}-${todayLocalYmd}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -2771,7 +2800,7 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={toggleSoundAlert}
-              className={`lg:hidden min-h-[36px] min-w-[36px] px-2 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
+              className={`lg:hidden min-h-[40px] min-w-[40px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                 soundPrimed && soundAlertEnabled
                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                   : !soundAlertEnabled
@@ -2781,18 +2810,18 @@ export function AdminDashboard({
               aria-label={isEn ? 'Notification Sound' : 'សំឡេងសារជូនដំណឹង'}
             >
               {!soundAlertEnabled ? (
-                <VolumeX className="w-3.5 h-3.5" />
+                <VolumeX className="w-4 h-4" />
               ) : soundPrimed ? (
-                <BellRing className="w-3.5 h-3.5" />
+                <BellRing className="w-4 h-4" />
               ) : (
-                <Volume2 className="w-3.5 h-3.5" />
+                <Volume2 className="w-4 h-4" />
               )}
             </button>
             {onChangeLang && (
               <button
                 type="button"
                 onClick={() => onChangeLang(isEn ? 'km' : 'en')}
-                className="lg:hidden bg-slate-100 text-slate-700 px-2 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+                className="lg:hidden min-h-[40px] bg-slate-100 text-slate-700 px-2.5 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
               >
                 <Globe className="w-3.5 h-3.5 text-[#0D4A3E]" />
                 <span>{isEn ? 'ខ្មែរ' : 'EN'}</span>
@@ -2801,7 +2830,7 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={onExit}
-              className="lg:hidden bg-slate-900 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-bold inline-flex items-center gap-1"
+              className="lg:hidden min-h-[40px] bg-slate-900 text-white px-3 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <X className="w-3.5 h-3.5" />
               <span>{isEn ? 'Shop' : 'ហាង'}</span>
@@ -2818,7 +2847,7 @@ export function AdminDashboard({
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
+                className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
                   isCurrent
                     ? 'bg-[#0D4A3E] text-white'
                     : 'bg-slate-100 text-slate-600 hover:text-slate-900'
@@ -2841,7 +2870,7 @@ export function AdminDashboard({
           <button
             type="button"
             onClick={onOpenDriverPortal}
-            className="min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-200"
+            className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1.5 bg-amber-50 text-amber-900 border border-amber-200"
           >
             <Truck className="w-4 h-4 shrink-0" />
             <span>{isEn ? 'Driver' : 'អ្នកដឹក'}</span>
@@ -2854,7 +2883,7 @@ export function AdminDashboard({
         </div>
 
         {/* Main Workspace Body */}
-        <div className="max-w-[1440px] w-full mx-auto p-3 sm:p-5 lg:p-6 pb-28 lg:pb-8 space-y-4 sm:space-y-5">
+        <div className="max-w-[1440px] w-full mx-auto p-3 sm:p-5 lg:p-6 pb-24 lg:pb-8 space-y-3.5 sm:space-y-5">
       {!serverPersistent && !getFirebaseBase(shopSettings.firebaseUrl) && (
         <div className="no-print bg-amber-50 border border-amber-300 text-amber-950 p-3.5 rounded-xl text-xs space-y-1.5">
           <p className="font-bold">
@@ -6157,7 +6186,7 @@ export function AdminDashboard({
         {(
           [
             { id: 'orders', label: isEn ? 'Orders' : 'ការកម្ម៉ង់', icon: <ClipboardList className="w-4 h-4 shrink-0" />, badge: pendingCount },
-            { id: 'finance', label: isEn ? 'Finance' : 'ចំណូល', icon: <Wallet className="w-4 h-4 shrink-0" /> },
+            { id: 'finance', label: isEn ? 'Finance' : 'គណនេយ្យ', icon: <Wallet className="w-4 h-4 shrink-0" /> },
             { id: 'menu', label: isEn ? 'Menu' : 'ម៉ឺនុយ', icon: <Coffee className="w-4 h-4 shrink-0" /> },
             { id: 'qr', label: 'QR', icon: <QrCode className="w-4 h-4 shrink-0" /> },
             { id: 'settings', label: isEn ? 'Setup' : 'កំណត់', icon: <SlidersHorizontal className="w-4 h-4 shrink-0" /> },
@@ -6292,6 +6321,16 @@ export function AdminDashboard({
                           <div className="flex justify-between text-red-600">
                             <span>{isEn ? 'Promo Discount' : 'បញ្ចុះតម្លៃ Promo'}</span>
                             <span className="font-mono-num">-${Number(o.promoDisc).toFixed(2)}</span>
+                          </div>
+                        )}
+                        {Number(o.loyaltyDisc || 0) > 0 && (
+                          <div className="flex justify-between text-amber-700 font-semibold">
+                            <span>
+                              {isEn
+                                ? `Loyalty Redeem (${o.loyaltyPointsUsed || 0} ★)`
+                                : `ប្តូរពិន្ទុ (${o.loyaltyPointsUsed || 0} ★)`}
+                            </span>
+                            <span className="font-mono-num">-${Number(o.loyaltyDisc).toFixed(2)}</span>
                           </div>
                         )}
                         {o.type === 'delivery' && (
