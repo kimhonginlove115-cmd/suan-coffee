@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDownRight,
   ArrowUpRight,
@@ -304,6 +305,8 @@ export function AdminFinanceTab({
 
   useEffect(() => {
     if (!showForm) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !saving) {
         setShowForm(false);
@@ -311,7 +314,10 @@ export function AdminFinanceTab({
       }
     };
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey);
+    };
   }, [showForm, saving]);
 
   const activePresets = formType === 'expense' ? EXPENSE_PRESETS : INCOME_PRESETS;
@@ -330,9 +336,11 @@ export function AdminFinanceTab({
     setFormPayment('Cash');
     setFormNote('');
     setShowForm(true);
-    window.setTimeout(() => {
-      amountInputRef.current?.focus();
-    }, 80);
+    if (typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches) {
+      window.setTimeout(() => {
+        amountInputRef.current?.focus();
+      }, 80);
+    }
   };
 
   const handleEditEntry = (entry: FinanceEntry) => {
@@ -1150,9 +1158,9 @@ export function AdminFinanceTab({
   };
 
   return (
-    <div className="space-y-3.5 sm:space-y-4">
+    <div className="space-y-3.5 sm:space-y-4 min-w-0 w-full max-w-full overflow-x-clip">
       {/* Top Action Header & 1-Tap Daily Quick Bookkeeping Strip */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden min-w-0 w-full max-w-full">
         <div className="p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center justify-between gap-2">
@@ -1214,7 +1222,7 @@ export function AdminFinanceTab({
         </div>
 
         {/* 1-Click Daily Quick Templates */}
-        <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50/80 border-t border-slate-100 flex items-center gap-2 overflow-x-auto hide-scrollbar">
+        <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50/80 border-t border-slate-100 flex items-center gap-2 overflow-x-auto hide-scrollbar w-full max-w-full min-w-0">
           <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap shrink-0">
             {isEn ? 'Quick Log:' : 'កត់រហ័ស៖'}
           </span>
@@ -1238,26 +1246,28 @@ export function AdminFinanceTab({
         </div>
       </div>
 
-      {/* Add / Edit Modal (Bottom Sheet on Mobile, Centered Dialog on Desktop) */}
-      {showForm && (
-        <div
-          className="fixed inset-0 z-[75] bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => {
-            if (!saving) {
-              setShowForm(false);
-              setEditingId(null);
-            }
-          }}
-        >
+      {/* Add / Edit Modal (Portaled Bottom Sheet on Mobile, Centered Dialog on Desktop) */}
+      {showForm &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            ref={formRef}
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
+            className="fixed inset-0 z-[95] bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 overflow-hidden"
+            onClick={() => {
+              if (!saving) {
+                setShowForm(false);
+                setEditingId(null);
+              }
+            }}
           >
-            {/* Mobile drag handle */}
-            <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
-              <div className="w-10 h-1 rounded-full bg-slate-300" />
-            </div>
+            <div
+              ref={formRef}
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white w-full max-w-full sm:max-w-xl min-w-0 rounded-t-3xl sm:rounded-3xl border border-slate-200 shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden"
+            >
+              {/* Mobile drag handle */}
+              <div className="sm:hidden pt-2.5 pb-1 flex justify-center shrink-0">
+                <div className="w-10 h-1 rounded-full bg-slate-300" />
+              </div>
 
             {/* Sticky Modal Header */}
             <div className="px-4 sm:px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-2 shrink-0">
@@ -1296,10 +1306,10 @@ export function AdminFinanceTab({
             </div>
 
             {/* Scrollable Form Body */}
-            <form onSubmit={handleSaveEntry} className="flex flex-col flex-1 min-h-0">
-              <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
+            <form onSubmit={handleSaveEntry} className="flex flex-col flex-1 min-h-0 min-w-0 w-full max-w-full overflow-hidden">
+              <div className="p-4 sm:p-5 space-y-4 overflow-y-auto overflow-x-hidden overscroll-contain flex-1 min-w-0 w-full max-w-full">
                 {/* Expense / Income Type Switch */}
-                <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl gap-1">
+                <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl gap-1 w-full min-w-0">
                   <button
                     type="button"
                     onClick={() => {
@@ -1311,7 +1321,7 @@ export function AdminFinanceTab({
                         setFormTitle(isEn ? first.defaultTitleEn : first.defaultTitleKm);
                       }
                     }}
-                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 ${
+                    className={`min-h-[44px] px-2.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 ${
                       formType === 'expense' ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1329,7 +1339,7 @@ export function AdminFinanceTab({
                         setFormTitle(isEn ? first.defaultTitleEn : first.defaultTitleKm);
                       }
                     }}
-                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 ${
+                    className={`min-h-[44px] px-2.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 ${
                       formType === 'income' ? 'bg-[#0D4A3E] text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
@@ -1339,12 +1349,12 @@ export function AdminFinanceTab({
                 </div>
 
                 {/* Hero Amount Box with Currency Toggle & Quick Chips */}
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-bold text-slate-700">
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 sm:p-3.5 space-y-2.5 min-w-0 w-full max-w-full overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <label className="text-xs font-bold text-slate-700 truncate">
                       {isEn ? 'Amount *' : 'ចំនួនទឹកប្រាក់ *'}
                     </label>
-                    <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-bold">
+                    <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 text-xs font-bold shrink-0">
                       <button
                         type="button"
                         onClick={() => setFormCurrency('USD')}
@@ -1366,7 +1376,7 @@ export function AdminFinanceTab({
                     </div>
                   </div>
 
-                  <div className="relative flex items-center">
+                  <div className="relative flex items-center min-w-0 w-full">
                     <span className="absolute left-3.5 text-base font-extrabold text-slate-400 pointer-events-none">
                       {formCurrency === 'USD' ? '$' : '៛'}
                     </span>
@@ -1380,12 +1390,12 @@ export function AdminFinanceTab({
                       value={formAmountRaw}
                       onChange={(e) => setFormAmountRaw(e.target.value)}
                       placeholder={formCurrency === 'KHR' ? '20000' : '12.50'}
-                      className="w-full min-h-[50px] bg-white border border-slate-200 focus:border-[#0D4A3E] rounded-xl pl-9 pr-3 py-2.5 text-lg sm:text-base font-mono-num tabular-nums font-extrabold outline-none"
+                      className="w-full min-w-0 min-h-[50px] bg-white border border-slate-200 focus:border-[#0D4A3E] rounded-xl pl-9 pr-3 py-2.5 text-lg sm:text-base font-mono-num tabular-nums font-extrabold outline-none"
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar py-0.5">
+                  <div className="flex items-center justify-between gap-2 min-w-0 w-full">
+                    <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar py-0.5 min-w-0 flex-1">
                       {(formCurrency === 'USD' ? USD_QUICK_AMOUNTS : KHR_QUICK_AMOUNTS).map((presetAmt) => (
                         <button
                           key={presetAmt}
@@ -1415,11 +1425,11 @@ export function AdminFinanceTab({
                 </div>
 
                 {/* 1-Tap Quick Category Presets */}
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0 w-full max-w-full">
                   <p className="text-xs font-bold text-slate-700">
                     {isEn ? 'Quick Category (1-Tap)' : 'ជ្រើសរើសប្រភេទរហ័ស (ចុច ១ ដង)'}
                   </p>
-                  <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar sm:flex-wrap pb-0.5">
+                  <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar sm:flex-wrap pb-0.5 min-w-0 w-full max-w-full">
                     {activePresets.map((p) => {
                       const lbl = isEn ? p.labelEn : p.labelKm;
                       const isActive = formCategory === lbl;
@@ -1442,7 +1452,9 @@ export function AdminFinanceTab({
                               titleEditedManuallyRef.current = false;
                               setFormTitle(isEn ? p.defaultTitleEn : p.defaultTitleKm);
                             }
-                            amountInputRef.current?.focus();
+                            if (typeof window !== 'undefined' && window.matchMedia('(pointer: fine)').matches) {
+                              amountInputRef.current?.focus();
+                            }
                           }}
                           className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                             isActive
@@ -1460,8 +1472,8 @@ export function AdminFinanceTab({
                 </div>
 
                 {/* Category & Description */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0 w-full">
+                  <div className="min-w-0">
                     <label className="text-xs font-bold text-slate-700 block mb-1">
                       {isEn ? 'Category *' : 'ប្រភេទ / ក្រុម *'}
                     </label>
@@ -1471,11 +1483,11 @@ export function AdminFinanceTab({
                       value={formCategory}
                       onChange={(e) => setFormCategory(e.target.value)}
                       placeholder={isEn ? 'e.g. Milk & Coffee Beans' : 'ឧ. គ្រឿងផ្សំ / ទឹកកក'}
-                      className="w-full min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
                     />
                   </div>
 
-                  <div>
+                  <div className="min-w-0">
                     <label className="text-xs font-bold text-slate-700 block mb-1">
                       {isEn ? 'Description *' : 'បរិយាយ / មុខទំនិញ *'}
                     </label>
@@ -1489,22 +1501,22 @@ export function AdminFinanceTab({
                         setFormTitle(val);
                       }}
                       placeholder={isEn ? 'e.g. Fresh milk 1 case' : 'ឧ. ទិញទឹកដោះគោ ១ កេស'}
-                      className="w-full min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
+                      className="w-full min-w-0 min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
                     />
                   </div>
                 </div>
 
                 {/* Date & Payment Method */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0 w-full">
+                  <div className="min-w-0">
                     <label className="text-xs font-bold text-slate-700 block mb-1">
                       {isEn ? 'Date' : 'កាលបរិច្ឆេទ'}
                     </label>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 min-w-0">
                       <button
                         type="button"
                         onClick={() => setFormDate(todayStr)}
-                        className={`min-h-[44px] px-2 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap ${
+                        className={`min-h-[42px] px-2 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap ${
                           formDate === todayStr
                             ? 'bg-[#E8F2EF] border-[#0D4A3E]/40 text-[#0D4A3E]'
                             : 'bg-white border-slate-200 text-slate-600'
@@ -1515,7 +1527,7 @@ export function AdminFinanceTab({
                       <button
                         type="button"
                         onClick={() => setFormDate(yesterdayStr)}
-                        className={`min-h-[44px] px-2 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap ${
+                        className={`min-h-[42px] px-2 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap ${
                           formDate === yesterdayStr
                             ? 'bg-[#E8F2EF] border-[#0D4A3E]/40 text-[#0D4A3E]'
                             : 'bg-white border-slate-200 text-slate-600'
@@ -1528,16 +1540,16 @@ export function AdminFinanceTab({
                         required
                         value={formDate}
                         onChange={(e) => setFormDate(e.target.value)}
-                        className="w-full min-w-0 min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-2 py-1.5 text-xs font-mono-num outline-none bg-white"
+                        className="col-span-2 sm:col-span-1 w-full min-w-0 min-h-[42px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-2.5 py-1.5 text-xs font-mono-num outline-none bg-white"
                       />
                     </div>
                   </div>
 
-                  <div>
+                  <div className="min-w-0">
                     <label className="text-xs font-bold text-slate-700 block mb-1">
                       {isEn ? 'Payment Method' : 'វិធីទូទាត់'}
                     </label>
-                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                    <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl min-w-0">
                       {(
                         [
                           ['Cash', isEn ? 'Cash' : 'សាច់ប្រាក់'],
@@ -1561,7 +1573,7 @@ export function AdminFinanceTab({
                 </div>
 
                 {/* Optional Note */}
-                <div>
+                <div className="min-w-0">
                   <label className="text-xs font-bold text-slate-700 block mb-1">
                     {isEn ? 'Note (Optional)' : 'ចំណាំបន្ថែម (បើមាន)'}
                   </label>
@@ -1570,13 +1582,13 @@ export function AdminFinanceTab({
                     value={formNote}
                     onChange={(e) => setFormNote(e.target.value)}
                     placeholder={isEn ? 'Supplier, receipt #...' : 'ឈ្មោះអ្នកផ្គត់ផ្គង់ ឬលេខវិក្កយបត្រ...'}
-                    className="w-full min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
+                    className="w-full min-w-0 min-h-[44px] border border-slate-200 focus:border-[#0D4A3E] rounded-xl px-3 py-2 text-xs outline-none"
                   />
                 </div>
               </div>
 
               {/* Sticky Modal Footer Actions */}
-              <div className="px-4 sm:px-5 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+              <div className="px-4 sm:px-5 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] border-t border-slate-100 bg-white flex items-center gap-2 shrink-0 min-w-0 w-full">
                 <button
                   type="button"
                   disabled={saving}
@@ -1584,7 +1596,7 @@ export function AdminFinanceTab({
                     setShowForm(false);
                     setEditingId(null);
                   }}
-                  className="min-h-[48px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0"
+                  className="min-h-[48px] bg-slate-100 hover:bg-slate-200 text-slate-700 px-3 rounded-xl text-xs font-bold whitespace-nowrap shrink-0"
                 >
                   {isEn ? 'Cancel' : 'បោះបង់'}
                 </button>
@@ -1595,7 +1607,7 @@ export function AdminFinanceTab({
                     onClick={() => {
                       keepFormOpenAfterSaveRef.current = true;
                     }}
-                    className="min-h-[48px] flex-1 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white px-3 rounded-xl text-xs font-bold whitespace-nowrap"
+                    className="min-h-[48px] flex-1 min-w-0 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white px-2.5 rounded-xl text-xs font-bold whitespace-nowrap truncate"
                   >
                     {isEn ? 'Save & Next' : 'រក្សាទុក & បន្ត'}
                   </button>
@@ -1606,10 +1618,10 @@ export function AdminFinanceTab({
                   onClick={() => {
                     keepFormOpenAfterSaveRef.current = false;
                   }}
-                  className="min-h-[48px] flex-1 bg-[#0D4A3E] hover:bg-[#09352C] disabled:opacity-60 text-white px-4 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  className="min-h-[48px] flex-1 min-w-0 bg-[#0D4A3E] hover:bg-[#09352C] disabled:opacity-60 text-white px-3 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   {saving && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
-                  <span>
+                  <span className="truncate">
                     {editingId
                       ? isEn
                         ? 'Save Changes'
@@ -1622,13 +1634,14 @@ export function AdminFinanceTab({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Period Selector & Order Revenue Scope Bar */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-3.5 space-y-2.5 sm:space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto hide-scrollbar sm:flex-wrap">
+      <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-3.5 space-y-2.5 sm:space-y-3 min-w-0 w-full max-w-full overflow-hidden">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 min-w-0">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl overflow-x-auto hide-scrollbar sm:flex-wrap w-full max-w-full min-w-0">
             {(
               [
                 ['today', isEn ? 'Today' : 'ថ្ងៃនេះ'],
